@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: rescue-iq
+    runtime: python
+    buildCommand: python -m pip install -r requirements.txt && cd frontend && npm install && npm run build
+    startCommand: python -m uvicorn backend.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: TMS_API_KEY
+        sync: false
+      - key: TMS_BASE_URL
+        value: https://d2fx6o52qv8n2b.cloudfront.net
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-flash-latest
+      - key: ENABLE_EVAL_API
+        value: "true"
+      - key: APP_SECRET
+        generateValue: true
+      - key: OPERATOR_API_KEY
+        generateValue: true

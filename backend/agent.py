@@ -112,3 +112,56 @@ def classify_outcome(text: str) -> str:
     if len(t) > 0:
         return "Off-topic redirection"
     return "Off-topic redirection"
+
+
+def parse_address(text: str) -> dict:
+    """Extract only explicitly supplied address fields; never infer or invent values."""
+    t = text.strip()
+    result = {}
+    pin = re.search(r"\b\d{6}\b", t)
+    if pin:
+        result["pincode"] = pin.group(0)
+
+    patterns = {
+        "house_number": [
+            r"(?:house(?:\s*(?:number|no\.?|#))?|h(?:ouse)?\.?\s*(?:no\.?|#)|मकान(?:\s*(?:नंबर|संख्या))?|எண்)\s*[:\-]?\s*([A-Za-z0-9\/\-]+)",
+        ],
+        "address_line": [
+            r"(?:address(?:\s+line)?|flat|line1|पता|முகவரி)\s*[:\-]?\s*([^,\n]+)",
+        ],
+        "landmark": [
+            r"(?:landmark|near|लैंडमार्क|அடையாளம்)\s*[:\-]?\s*([^,\n]+)",
+        ],
+        "city": [
+            r"(?:city|शहर|நகரம்)\s*[:\-]?\s*([^,\n]+)",
+        ],
+    }
+    for field, field_patterns in patterns.items():
+        for pattern in field_patterns:
+            match = re.search(pattern, t, re.I)
+            if match:
+                value = match.group(1).strip()
+                if value:
+                    result[field] = value
+                break
+
+    # Sample/ordinary English address: extract only from explicit address context.
+    if "address_line" not in result:
+        address_match = re.search(r"(?:address|पता|முகவரி)\s*(?:is|hai|है|[:\-])?\s*(.+?)(?=(?:,?\s*(?:landmark|near|city|pincode|लैंडमार्क|शहर|நகரம்)\b)|$)", t, re.I)
+        if address_match:
+            candidate = address_match.group(1).strip(" .,")
+            if candidate and not re.fullmatch(r"(?:wrong|correction|change|update)", candidate, re.I):
+                result["address_line"] = candidate
+    if "address_line" not in result:
+        explicit_address = re.search(r"(?:it\s+is|यह है|இதுதான்)\s+(.+?)(?=(?:,?\s*(?:near|landmark|city|pincode|लैंडमार்க்|शहर|நகரம்)\b)|$)", t, re.I)
+        if explicit_address:
+            candidate = explicit_address.group(1).strip(" .,")
+            if candidate:
+                result["address_line"] = re.sub(r"\b(?:pincode|pin(?:code)?|पिनकोड)\b.*$", "", candidate, flags=re.I).strip(" ,.")
+    if "address_line" in result:
+        result["address_line"] = re.sub(r"\b\d{6}\b.*$", "", result["address_line"]).strip(" ,.")
+        if re.fullmatch(r"[;:\s]*(?:pincode|pin(?:code)?|पिनकोड|पின்கோடு)?[;:\s]*", result["address_line"], re.I):
+            result.pop("address_line", None)
+        if result.get("address_line", "").lower().startswith("pincode"):
+            result.pop("address_line", None)
+    return result

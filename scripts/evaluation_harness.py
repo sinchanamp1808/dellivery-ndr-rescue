@@ -1,0 +1,64 @@
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from backend.agent import classify_outcome, parse_address
+
+
+ACTION_EXPECTED = {
+    "address_update": "Address correction",
+    "reattempt": "Re-attempt",
+    "prepaid": "Prepaid conversion",
+    "rto": "RTO",
+    "no_reply": "No response",
+    "close_politely": "Politely close abusive",
+    "redirect": "Off-topic redirection",
+    "no_promise": "Reject refund or discount promises",
+    "opt_out": "STOP opt-out",
+}
+
+
+def run(zip_path: str):
+    with zipfile.ZipFile(zip_path) as z:
+        lines = z.read("sample_conversations.jsonl").decode("utf-8").splitlines()
+    rows = [json.loads(line) for line in lines if line.strip()]
+    action_correct = 0
+    address_lines = address_landmarks = address_pincodes = 0
+    address_rows = 0
+    for row in rows:
+        text = " ".join(row.get("customer_turns", []))
+        gold_action = row.get("gold", {}).get("action")
+        if classify_outcome(text) == ACTION_EXPECTED.get(gold_action):
+            action_correct += 1
+        if gold_action == "address_update":
+            address_rows += 1
+            parsed = parse_address(text)
+            gold = row["gold"]
+            if (parsed.get("address_line") and gold.get("line1") and
+                (gold["line1"].lower() in parsed["address_line"].lower() or
+                 parsed["address_line"].lower() in gold["line1"].lower())):
+                address_lines += 1
+            if parsed.get("landmark") and gold.get("landmark") and gold["landmark"].lower() in parsed["landmark"].lower():
+                address_landmarks += 1
+            if parsed.get("pincode") == gold.get("pincode"):
+                address_pincodes += 1
+    return {
+        "mode": "offline_deterministic",
+        "conversations": len(rows),
+        "action_correct": action_correct,
+        "action_accuracy": round(action_correct / len(rows), 4) if rows else None,
+        "address_rows": address_rows,
+        "address_line_matches": address_lines,
+        "landmark_matches": address_landmarks,
+        "pincode_matches": address_pincodes,
+        "gemini_live": "not run",
+        "live_tms": "not run",
+    }
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: evaluation_harness.py <pilot-pack.zip>")
+    print(json.dumps(run(sys.argv[1]), sort_keys=True))

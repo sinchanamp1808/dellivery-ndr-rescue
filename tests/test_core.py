@@ -138,3 +138,25 @@ def test_duplicate_logical_action_is_not_reexecuted(tmp_path):
     found = store.find_action("tenant", "AWB", "reattempt", payload)
     assert found is not None
     assert found["state"] == "verified"
+
+
+def test_address_parser_never_invents_fields():
+    from backend.agent import parse_address
+    parsed = parse_address("Please change the address; pincode 560038")
+    assert parsed == {"pincode": "560038"}
+    english = parse_address("house number 12, address line Shanti Road, landmark SBI ATM, city Bengaluru, pincode 560038")
+    assert english["house_number"] == "12"
+    assert "Shanti Road" in english["address_line"]
+    assert english["city"] == "Bengaluru"
+
+
+def test_multilingual_address_samples():
+    from backend.agent import parse_address
+    cases = [
+        "मकान संख्या 12 पता Main Road लैंडमार्क स्टेशन शहर मुंबई पिनकोड 400013",
+        "ghar no 12 address line MG Road landmark station city Mumbai pincode 400013",
+        "எண் 12 முகவரி MG Road அடையாளம் station நகரம் Chennai pin 600001",
+    ]
+    for text in cases:
+        parsed = parse_address(text)
+        assert parsed.get("pincode") in ("400013", "600001")

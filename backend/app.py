@@ -9,6 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 import httpx
 import asyncio
+import secrets
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -16,16 +17,21 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi import Depends
 
 from .agent import detect_language, intents, next_valid_date, reply, valid_slots
 from .gemini import GeminiProvider
-from .agent import classify_outcome, native_reply
-from .state import StateStore
+from .agent import classify_outcome, native_reply, parse_address
+from .state import StateStore, PostgresStateStore
 from .tms import TMSClient
 
 
 ENABLE_EVAL = os.getenv("ENABLE_EVAL_API", "true").lower() == "true"
-store = StateStore(os.getenv("DATABASE_URL", "rescue_iq.db").replace("sqlite:///", "") if os.getenv("DATABASE_URL") else "rescue_iq.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+if DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    store = PostgresStateStore(DATABASE_URL)
+else:
+    store = StateStore(DATABASE_URL.replace("sqlite:///", "") if DATABASE_URL else "rescue_iq.db")
 app = FastAPI(title="RESCUE IQ", version="0.1")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 conversation_keys = {}
@@ -36,6 +42,8 @@ async def _reminder_worker():
     while True:
         now = datetime.utcnow().isoformat()
         for reminder in store.due_reminders(now):
+            if hasattr(store, "reminder_blocked") and store.reminder_blocked(reminder):
+                continue
             store.send_reminder(reminder["id"])
         for reminder in store.due_escalations(now):
             store.complete_reminder(reminder["id"])
@@ -51,13 +59,22 @@ def tenant_hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+def require_operator(x_operator_key: str | None = Header(default=None)):
+    required = os.getenv("OPERATOR_API_KEY") or os.getenv("OPERATOR_PASSWORD")
+    if not required:
+        return True
+    if not x_operator_key or not secrets.compare_digest(x_operator_key, required):
+        raise HTTPException(401, "Operator authentication required")
+    return True
+
+
 @app.get("/api/health")
 async def health():
     return {"status": "ok", "service": "RESCUE IQ"}
 
 
 @app.get("/api/ndr")
-async def live_ndr(page: int = 1, per_page: int = 50):
+async def live_ndr(page: int = 1, per_page: int = 50, _operator=Depends(require_operator)):
     key = os.getenv("TMS_API_KEY")
     if not key:
         raise HTTPException(503, "TMS_API_KEY is not configured")
@@ -96,12 +113,12 @@ def _logical_action(tenant: str, awb: str, action: str, payload: dict):
 
 
 @app.get("/api/operations/metrics")
-async def operations_metrics():
+async def operations_metrics(_operator=Depends(require_operator)):
     return store.metrics(_default_tenant())
 
 
 @app.get("/api/operations/conversations")
-async def operations_conversations():
+async def operations_conversations(_operator=Depends(require_operator)):
     items = store.list_conversations(_default_tenant())
     sanitized = []
     for item in items:
@@ -115,7 +132,7 @@ async def operations_conversations():
 
 
 @app.post("/api/operations/takeover")
-async def operations_takeover(payload: dict):
+async def operations_takeover(payload: dict, _operator=Depends(require_operator)):
     awb = payload.get("awb")
     if not awb:
         raise HTTPException(422, "awb is required")
@@ -124,7 +141,7 @@ async def operations_takeover(payload: dict):
 
 
 @app.get("/api/shipments/{awb}")
-async def live_shipment(awb: str):
+async def live_shipment(awb: str, _operator=Depends(require_operator)):
     key = os.getenv("TMS_API_KEY")
     if not key:
         raise HTTPException(503, "TMS_API_KEY is not configured")
@@ -162,7 +179,7 @@ async def eval_create(payload: dict):
 
 
 @app.post("/api/operations/conversations")
-async def operations_create_conversation(payload: dict):
+async def operations_create_conversation(payload: dict, _operator=Depends(require_operator)):
     awb = payload.get("awb")
     key = os.getenv("TMS_API_KEY")
     if not awb or not key:
@@ -213,6 +230,8 @@ async def eval_message(conversation_id: str, payload: dict):
             intent = list(dict.fromkeys([*intent, *llm_intents]))
     data["messages"].append({"text": text})
     outcome = classify_outcome(text)
+    if data.get("address_draft") and any(w in text.lower() for w in ("confirm", "authorize", "yes")):
+        outcome = "Address correction"
     if data.get("takeover") or store.is_takeover(conv["tenant_key"], conv["awb"]):
         answer = "This conversation is paused for human takeover."
     elif outcome == "STOP opt-out" or "stop" in intent:
@@ -259,10 +278,27 @@ async def eval_message(conversation_id: str, payload: dict):
             except Exception as exc:
                 raise HTTPException(502, f"TMS re-attempt failed: {type(exc).__name__}") from exc
     elif outcome == "Address correction" or "address" in intent:
-        pin_match = re.search(r"\b\d{6}\b", text)
-        pincode = pin_match.group(0) if pin_match else llm.get("pincode")
-        if not pincode:
-            answer = "Please share the corrected house/address line, landmark, city and 6-digit pincode."
+        draft = dict(data.get("address_draft", {}))
+        parsed = parse_address(text)
+        for field, value in parsed.items():
+            draft[field] = value
+        if llm.get("source") == "gemini":
+            for field in ("house_number", "address_line", "landmark", "city", "pincode"):
+                if llm.get(field) and not draft.get(field):
+                    draft[field] = str(llm[field])
+        data["address_draft"] = draft
+        required = ("house_number", "address_line", "landmark", "city", "pincode")
+        missing = [field for field in required if not draft.get(field)]
+        pincode = draft.get("pincode")
+        if missing:
+            labels = {
+                "house_number": "house number",
+                "address_line": "address line",
+                "landmark": "landmark",
+                "city": "city",
+                "pincode": "6-digit pincode",
+            }
+            answer = "Please provide the missing " + ", ".join(labels[field] for field in missing) + "."
         else:
             try:
                 pin = await TMSClient(key).pincode(str(pincode))
@@ -270,11 +306,13 @@ async def eval_message(conversation_id: str, payload: dict):
                 raise HTTPException(502, f"Pincode lookup failed: {type(exc).__name__}") from exc
             if not pin.get("valid") or not pin.get("serviceable"):
                 answer = "That pincode is invalid or not serviceable. Please provide a serviceable pincode."
-            elif any(w in text.lower() for w in ("confirm", "authorize", "yes")):
+            elif not any(w in text.lower() for w in ("confirm", "authorize", "yes")):
+                answer = f"Pincode {pincode} is valid and serviceable. Please confirm the corrected address: house {draft['house_number']}, {draft['address_line']}, near {draft['landmark']}, {draft['city']}, {pincode}."
+            else:
                 payload = {
-                    "line1": llm.get("address_line") or "Corrected address supplied by customer",
-                    "landmark": llm.get("landmark") or "",
-                    "city": llm.get("city") or "",
+                    "line1": f"{draft['house_number']}, {draft['address_line']}",
+                    "landmark": draft["landmark"],
+                    "city": draft["city"],
                     "pincode": str(pincode),
                 }
                 idem, duplicate = _logical_action(conv["tenant_key"], conv["awb"], "address", payload)
@@ -284,8 +322,7 @@ async def eval_message(conversation_id: str, payload: dict):
                     store.update_action_state(conv["tenant_key"], conv["awb"], "address", payload, "verified", authoritative)
                 answer = "Confirmed: the corrected serviceable address was submitted."
                 store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "requested")
-            else:
-                answer = f"Pincode {pincode} is valid and serviceable. Please confirm the corrected address update."
+                data.pop("address_draft", None)
     elif outcome == "Prepaid conversion" or "payment" in intent:
         if any(w in text.lower() for w in ("confirm", "authorize", "yes")):
             payload = {"mode": "prepaid"}

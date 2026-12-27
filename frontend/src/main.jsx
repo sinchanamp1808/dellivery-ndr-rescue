@@ -3,11 +3,26 @@ import { createRoot } from "react-dom/client";
 import "./styles.css";
 
 const sections = ["Operations", "Shipments", "Customer Chat", "Analytics", "AI Quality Lab"];
+const operatorHeaders = () => {
+  const key = localStorage.getItem("rescue_operator_key") || "";
+  return key ? {"X-Operator-Key": key} : {};
+};
+const operatorFetch = (url, options={}) => fetch(url,{
+  ...options,
+  headers:{...operatorHeaders(),...(options.headers||{})},
+});
+
+function OperatorLogin(){
+  const [key,setKey]=useState(localStorage.getItem("rescue_operator_key")||"");
+  function save(){localStorage.setItem("rescue_operator_key",key)}
+  return <div className="operator-login"><input type="password" value={key} onChange={e=>setKey(e.target.value)} onBlur={save} placeholder="Operator key"/></div>
+}
 
 function App(){
   const [section,setSection]=useState("Operations");
   return <div className="shell">
     <aside><div className="brand">RESCUE <b>IQ</b></div><small>DELIVERY RECOVERY</small>
+      <OperatorLogin/>
       <nav>{sections.map(s=> <button key={s} className={section===s?"active":""} onClick={()=>setSection(s)}>{s}</button>)}</nav>
     </aside>
     <main><header><div><small>CONTROL CENTRE</small><h1>{section}</h1></div><span className="status">● Connected</span></header>
@@ -23,7 +38,7 @@ function App(){
 function Operations(){
   const [ndr,setNdr]=useState(null), [metrics,setMetrics]=useState(null), [error,setError]=useState("");
   useEffect(()=>{
-    Promise.all([fetch("/api/ndr?per_page=50"),fetch("/api/operations/metrics")])
+    Promise.all([operatorFetch("/api/ndr?per_page=50"),operatorFetch("/api/operations/metrics")])
       .then(async ([n,m])=>{if(!n.ok||!m.ok)throw new Error("Live operations data unavailable");setNdr(await n.json());setMetrics(await m.json())})
       .catch(e=>setError(e.message))
   },[]);
@@ -45,9 +60,9 @@ function Metric({label,value,note}){return <div className="metric"><small>{label
 function Shipments(){
   const [rows,setRows]=useState([]),[search,setSearch]=useState(""),[status,setStatus]=useState("all"),[selected,setSelected]=useState(null),[error,setError]=useState("");
   const [detail,setDetail]=useState(null);
-  useEffect(()=>{fetch("/api/ndr?per_page=50").then(async r=>{if(!r.ok)throw new Error("Live shipment lookup unavailable");return r.json()}).then(d=>setRows(d.data||[])).catch(e=>setError(e.message))},[]);
-  async function openRow(row){setSelected(row.awb||row);setDetail(null);const awb=row.awb||row;if(!awb)return;try{const r=await fetch("/api/shipments/"+encodeURIComponent(awb));if(r.ok)setDetail(await r.json())}catch{}}
-  async function takeover(active){if(!selected)return;await fetch("/api/operations/takeover",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({awb:selected,active,note:"Operator takeover"})})}
+  useEffect(()=>{operatorFetch("/api/ndr?per_page=50").then(async r=>{if(!r.ok)throw new Error("Live shipment lookup unavailable");return r.json()}).then(d=>setRows(d.data||[])).catch(e=>setError(e.message))},[]);
+  async function openRow(row){setSelected(row.awb||row);setDetail(null);const awb=row.awb||row;if(!awb)return;try{const r=await operatorFetch("/api/shipments/"+encodeURIComponent(awb));if(r.ok)setDetail(await r.json())}catch{}}
+  async function takeover(active){if(!selected)return;await operatorFetch("/api/operations/takeover",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({awb:selected,active,note:"Operator takeover"})})}
   const filtered=rows.filter(r=>(status==="all"||(r.status||"open")===status)&&JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
   return <div className="card"><h3>Shipment workspace</h3><div className="toolbar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search AWB or reason"/><select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="open">Open</option></select></div>
     {error&&<div className="error">{error}</div>}
@@ -58,7 +73,7 @@ function Shipments(){
 
 function CustomerChat(){
   const [awb,setAwb]=useState(""),[cid,setCid]=useState(""),[messages,setMessages]=useState([]),[text,setText]=useState(""),[error,setError]=useState("");
-  async function create(){setError("");const r=await fetch("/api/operations/conversations",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({awb})});const d=await r.json();if(!r.ok){setError(d.detail||"Conversation could not start");return}setCid(d.conversation_id);setMessages(d.messages||[])}
+  async function create(){setError("");const r=await operatorFetch("/api/operations/conversations",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({awb})});const d=await r.json();if(!r.ok){setError(d.detail||"Conversation could not start");return}setCid(d.conversation_id);setMessages(d.messages||[])}
   async function send(){if(!cid||!text)return;const r=await fetch(`/api/eval/conversations/${cid}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});const d=await r.json();if(r.ok){setMessages(m=>[...m,{text},{text:d.messages[0]?.text}]);setText("")}else setError(d.detail||"Message failed")}
   return <div className="chat card"><div className="toolbar"><input value={awb} onChange={e=>setAwb(e.target.value)} placeholder="Synthetic AWB"/><button onClick={create}>Start live conversation</button></div>{error&&<div className="error">{error}</div>}<div className="messages">{messages.map((m,i)=><div className={"bubble "+(i%2?"agent":"customer")} key={i}>{m.text}</div>)}</div><div className="composer"><input value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Message"/><button onClick={send}>Send</button></div></div>
 }

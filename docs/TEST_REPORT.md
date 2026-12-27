@@ -4,6 +4,9 @@ Executed locally:
 
 - Backend pytest: 7 passed.
 - Frontend production build: succeeded.
+- Complete suite: 15 passed.
+- Offline 300-conversation harness: 127/300 deterministic action matches (0.4233); 55/55 pincode matches; address-line and landmark field matches are partial. No Gemini/live-TMS/accuracy claim.
+- Synthetic address: explicit fields were clarified and confirmed; authoritative TMS address verified as `line1=12, Test Lane`, landmark Station, city Mumbai, pincode 400013.
 - Integrated local server: `/api/health` 200, frontend `/` 200, live `/api/ndr` 200.
 - Expanded mandatory suite: 13 passed.
 - End-to-end local route smoke: health, frontend, NDR and operations metrics 200.
