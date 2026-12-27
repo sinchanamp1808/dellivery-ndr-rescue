@@ -49,8 +49,8 @@ Set `ENABLE_EVAL_API=true` for evaluation endpoints. The evaluation API intentio
 
 ## Feature status
 
-Core implementation and partial TMS integration are present. 49-feature status is maintained in `docs/feature-status.md`. No live AI call, deployed URL or business target has been verified.
+Core implementation and partial TMS integration are present. 49-feature status is maintained in `docs/feature-status.md`. TMS live-key NDR verification and synthetic write-back were executed. Gemini availability was intermittent and is not continuously claimed; no deployed URL or business target is verified.
 
 ## AI usage log
 
-See `docs/AI_USAGE_LOG.md`. Gemini is not claimed live unless an actual model call succeeds. The agent currently uses deterministic orchestration with a provider interface planned but not yet configured.
+See `docs/AI_USAGE_LOG.md`. Gemini is attempted through the REST provider and is clearly labeled; deterministic orchestration remains the stable fallback.

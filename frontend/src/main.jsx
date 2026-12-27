@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import "./styles.css";
@@ -28,8 +28,12 @@ function App(){
 }
 
 function Operations(){
+  const [ndr,setNdr]=useState(null);
+  const [error,setError]=useState("");
+  useEffect(()=>{fetch("/api/ndr").then(async r=>{if(!r.ok)throw new Error("Live NDR unavailable");return r.json()}).then(setNdr).catch(e=>setError(e.message))},[]);
+  const count=ndr?.data?.length ?? ndr?.total;
   return <><section className="metrics">
-    <Metric label="Open NDR" value="—" note="Live TMS lookup required"/>
+    <Metric label="Open NDR" value={count ?? "—"} note={error || "Live TMS status"}/>
     <Metric label="Scheduled" value="—" note="No synthetic success claim"/>
     <Metric label="Resolved" value="—" note="Awaiting measured outcomes"/>
     <Metric label="Opted out" value="—" note="Live TMS state"/>
@@ -38,7 +42,14 @@ function Operations(){
   <div className="card"><h3>Priority interventions</h3><div className="empty">No live shipments loaded</div></div></section></>
 }
 function Metric({label,value,note}){return <div className="metric"><small>{label}</small><strong>{value}</strong><p>{note}</p></div>}
-function Shipments(){return <div className="card"><h3>Shipment workspace</h3><div className="toolbar"><input placeholder="Search AWB"/><select><option>All statuses</option></select></div><div className="empty">Live shipment data is not loaded. This console does not use fabricated records.</div></div>}
+function Shipments(){
+  const [rows,setRows]=useState([]), [search,setSearch]=useState("");
+  const [error,setError]=useState("");
+  useEffect(()=>{fetch("/api/ndr?per_page=50").then(async r=>{if(!r.ok)throw new Error("Live shipment lookup unavailable");return r.json()}).then(d=>setRows(d.data || [])).catch(e=>setError(e.message))},[]);
+  const filtered=rows.filter(r=>JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
+  return <div className="card"><h3>Shipment workspace</h3><div className="toolbar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search AWB or customer"/><select><option>All statuses</option></select></div>
+  {error?<div className="empty">{error}</div>:filtered.length?<table className="shiptable"><thead><tr><th>AWB</th><th>Reason</th><th>Status</th></tr></thead><tbody>{filtered.map((r,i)=><tr key={i}><td>{r.awb}</td><td>{r.reason_code || "—"}</td><td>{r.status || "open"}</td></tr>)}</tbody></table>:<div className="empty">No live shipments match this view.</div>}</div>
+}
 function Chat({chat,message,setMessage,send}){return <div className="chat card"><div className="chathead"><b>Customer conversation</b><span>Preview only</span></div><div className="messages">{chat.length?chat.map((m,i)=><div className={"bubble "+m.from} key={i}>{m.text}</div>):<div className="empty">Start a conversation preview</div>}</div><div className="composer"><input value={message} onChange={e=>setMessage(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Type a message"/><button onClick={send}>Send</button></div></div>}
 function Analytics({chart}){return <div className="grid"><div className="card"><h3>Observed contact volume</h3><p>Sample chart structure only; no reported savings or success rates.</p><ResponsiveContainer width="100%" height={240}><BarChart data={chart}><XAxis dataKey="name"/><YAxis/><Tooltip/><Bar dataKey="value" fill="#20b8a6"/></BarChart></ResponsiveContainer></div><div className="card"><h3>Cost & outcomes</h3><div className="empty">Measured tenant outcomes required</div></div></div>}
 function Lab(){return <div className="card"><h3>AI Quality Lab</h3><p>Evaluation harness and baseline tooling are available through backend tests; no performance improvement is claimed.</p><button className="primary">Run local harness</button></div>}

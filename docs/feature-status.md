@@ -2,6 +2,12 @@
 
 Status key: Working = implemented and tested locally; Partial = implemented but credentials/live verification or breadth incomplete; Blocked = cannot complete without external authorized integration.
 
+## Live integration snapshot
+
+- TMS key: configured locally and live NDR lookup succeeded (HTTP 200). Synthetic create and official-contract reschedule write-back checks succeeded.
+- Gemini key: configured locally. `gemini-2.0-flash` is unavailable (404). `gemini-flash-latest` has produced a successful REST response during one check, but later/ provider checks returned HTTP 503; live LLM understanding is therefore not reported as continuously verified.
+- Voice: Blocked; no authorized outbound integration configured/succeeded.
+
 | Feature | Status | Notes |
 |---|---|---|
 | A1 English/Hindi/Hinglish/Tamil | Partial | Language detection/replies are limited; native scripts present. |

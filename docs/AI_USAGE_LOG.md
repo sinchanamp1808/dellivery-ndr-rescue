@@ -1,5 +1,5 @@
 # AI Usage Log
 
-The project does not claim a live Gemini integration. No Gemini call has been made or verified. Deterministic heuristics provide the current agent fallback. An external model can be added behind a provider interface without using gold outcomes at runtime.
+Gemini credentials are loaded locally. The configured `gemini-2.0-flash` model returned 404 and `gemini-flash-latest` has returned both success and transient 503 responses. Live LLM understanding is implemented behind a provider with fallback, but is not claimed continuously verified. Deterministic heuristics provide the current stable fallback. Gold outcomes are not used at runtime.
 
 Copilot/AI assistance was used to scaffold and implement repository code. Human review and live integration tests remain necessary. No raw customer data or secrets are intentionally included.

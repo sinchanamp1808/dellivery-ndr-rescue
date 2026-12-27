@@ -60,6 +60,10 @@ class TMSClient:
     async def opt_out(self, awb: str, idem: str):
         return await self.request("POST", f"/v1/shipments/{awb}/opt-out", {}, idem)
 
+    async def rto(self, awb: str, reason: str, idem: str):
+        return await self.request("POST", f"/v1/shipments/{awb}/rto",
+                                  {"reason": reason}, idem)
+
     async def pincode(self, pincode: str):
         return await self.request("GET", f"/v1/pincodes/{pincode}")
 
