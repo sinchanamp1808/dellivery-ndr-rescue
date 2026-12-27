@@ -11,7 +11,7 @@ def detect_language(text: str) -> str:
         return "hi"
     if re.search(r"[஀-\u0fff]", text):
         return "ta"
-    return "hinglish" if re.search(r"\b(please|hai|ho|kar|karo|delivery)\b", text.lower()) else "en"
+    return "hinglish" if re.search(r"\b(hai|ho|kar|karo|kal|parso|haan|nahi|chahiye|shaam|subah|dopahar|ghar|bhej|paas)\b", text.lower()) else "en"
 
 
 def intents(text: str) -> list[str]:
@@ -39,6 +39,8 @@ def valid_slots(text: str) -> str | None:
     for slot in ("morning", "afternoon", "evening"):
         if slot in t:
             return slot
+    if any(w in t for w in ("dopahar", "दोपहर", "மதியம்", "பிற்பகல்")):
+        return "afternoon"
     if any(w in t for w in ("subah", "सुबह", "காலை")):
         return "morning"
     return None
@@ -49,16 +51,22 @@ def next_valid_date(text: str) -> str | None:
     t = text.lower()
     m = re.search(r"(\d{4}-\d{2}-\d{2})", text)
     if m:
-        d = date.fromisoformat(m.group(1))
+        try:
+            d = date.fromisoformat(m.group(1))
+        except ValueError:
+            return None
         if d < today or d > today + timedelta(days=3):
             return None
         if d.weekday() == 6:
             return None
         return d.isoformat()
-    if re.search(r"\btomorrow\b|कल|நாளை", t):
+    if re.search(r"day after tomorrow|\bparso\b|परसों|पारसों|நாளை மறுநாள்|நாளைமறுநாள்", t):
+        d = today + timedelta(days=2)
+        return d.isoformat() if d.weekday() != 6 else None
+    if re.search(r"\btomorrow\b|\bkal\b|कल|நாளை", t):
         d = today + timedelta(days=1)
         return d.isoformat() if d.weekday() != 6 else None
-    if re.search(r"\btoday\b|आज|இன்று", t):
+    if re.search(r"\btoday\b|\baaj\b|आज|இன்று", t):
         d = today
         return d.isoformat() if d.weekday() != 6 else None
     for i, name in enumerate(("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")):
@@ -66,8 +74,6 @@ def next_valid_date(text: str) -> str | None:
             d = today
             while d.weekday() != i:
                 d += timedelta(days=1)
-            if d == today:
-                d += timedelta(days=7)
             if d > today + timedelta(days=3) or d.weekday() == 6:
                 return None
             return d.isoformat()
@@ -118,6 +124,8 @@ def classify_outcome(text: str) -> str:
     t = (text or "").lower()
     if not t.strip():
         return "No response"
+    if re.fullmatch(r"\s*stop[.!\s]*", t):
+        return "STOP opt-out"
     if re.search(r"\b(idiot|stupid|useless|badtameez|pagal|bekaar|dimaag|worst|hell)\b|बेवकूफ|बेतुके|बेकार|परिशान|பயனற்ற|பைத்தியம்|தொல்லை", t):
         return "Politely close abusive"
     if re.search(r"\b(unsubscribe|opt[\s-]?out)\b|\bstop\b.*\b(band|stop)\b|(^|\s)stop(\s+(bhejna\s+)?(all\s+)?(band\s+)?(messages|calls|communication|karna)|$)|रोक|रुको|बंद करो|நிறுத்து", t):
@@ -198,3 +206,32 @@ def parse_address(text: str) -> dict:
         if result.get("address_line", "").lower().startswith("pincode"):
             result.pop("address_line", None)
     return result
+
+
+def extract_explicit_address(text: str) -> dict:
+    """Recognize explicit unit/street components and multilingual proximity labels."""
+    result = parse_address(text)
+    normalized = re.sub(r"[।\n]", ", ", text)
+    unit = re.search(r"(?i)\b(?:flat|house|plot|door|unit|block)\s+(?:no\.?\s*)?[A-Za-z0-9/-]*\d[A-Za-z0-9/-]*\b|\b[A-Z]-\d+[A-Za-z]?\b", normalized)
+    if unit:
+        tail = normalized[unit.start():]
+        parts = [part.strip(" .;:") for part in tail.split(",") if part.strip()]
+        address = []
+        for part in parts:
+            if re.search(r"(?i)(?:\b(?:near|landmark|city|pincode|pin code|pin)\b|ke paas|के पास|அருகில்|அடையாளம்|लैंडमार्क|पिनकोड|பின்கோடு|\b\d{5,6}\b|\b(?:yes|haan|correct)\b|हाँ|ஆம்)", part):
+                match = re.match(r"(?i)(?:near|landmark|लैंडमार्क|அடையாளம்)\s*[:=-]?\s*(.+)", part)
+                post = re.search(r"(?i)^(.+?)\s*(?:ke paas|के पास|அருகில்)", part)
+                mark = (match or post)
+                if mark: result["landmark"] = mark.group(1).strip(" .,")
+                break
+            address.append(part)
+        if address: result["address_line"] = ", ".join(address)
+        number = re.search(r"[A-Za-z0-9/-]*\d[A-Za-z0-9/-]*", unit.group())
+        if number: result["house_number"] = number.group()
+    return result
+
+
+def is_confirmation(text: str) -> bool:
+    t=text.lower().strip()
+    if re.match(r"^(?:no\b|not\b|nahi\b|नहीं|இல்லை)", t): return False
+    return bool(re.fullmatch(r"(?:yes|correct|confirm|confirmed|authorize|ok|okay|sure|haan|han|ha|sahi hai|हाँ|हां|सही है|जी हाँ|ஆம்|சரி)(?:[\s,.!]*(?:correct|please|yes|sahi hai|सही है|சரி|confirm|do it|go ahead))*[\s,.!]*", t))

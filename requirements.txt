@@ -6,3 +6,5 @@ pytest
 pandas
 python-dotenv
 psycopg[binary]
+cryptography
+tzdata

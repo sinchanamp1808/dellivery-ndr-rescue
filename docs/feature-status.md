@@ -1,79 +1,58 @@
-# 49-Feature Status
+# Current 49-feature audit
 
-Status key: Working = implemented and tested locally; Partial = implemented but credentials/live verification or breadth incomplete; Blocked = cannot complete without external authorized integration.
+Implemented means a local capability exists, not that all real-world cases or external integrations have been validated. Partial means scope, provider, data or production validation remains incomplete. Latest release: 23 local tests passed; frontend production build succeeded.
 
-## Live integration snapshot
-
-- TMS key: configured locally and live NDR lookup succeeded (HTTP 200). Synthetic create and official-contract reschedule write-back checks succeeded.
-- Gemini key: configured locally. `gemini-2.0-flash` is unavailable (404). `gemini-flash-latest` has produced a successful REST response during one check, but later/ provider checks returned HTTP 503; live LLM understanding is therefore not reported as continuously verified.
-- Voice: Blocked; no authorized outbound integration configured/succeeded.
-
-## Final-state audit additions
-
-- Stateful reschedule follow-ups: implemented and regression-tested for date/slot responses following an agent clarification.
-- Relative dates: implemented for tomorrow/today and weekday expressions using Asia/Kolkata.
-- Gemini PII handling: customer phone, email and 6-digit pincodes are masked before external prompts.
-- Frontend: production UI restyled as a responsive enterprise control centre; operator key control is masked.
-- PostgreSQL: Neon-compatible store exists; local test environment may fall back to SQLite when Neon/DNS is unavailable.
-- Offline 300-conversation pipeline harness: 300/300 action matches in repeated runs; measured as deterministic fallback only, not live Gemini or TMS.
-
-## M1–M6 implementation snapshot
-
-- M1: discovery document is concise and within the two-page limit; TMS live and synthetic checks are recorded.
-- M2: live TMS pagination/rate-limit/retry/idempotency code implemented; live state verification performed for synthetic writes.
-- M3: all nine outcome categories and native-script replies are implemented behind deterministic policy/fallback.
-- M4: operations live NDR, shipment, timeline, takeover and conversation routes implemented.
-- M5: automated quality and offline harness endpoint implemented; no accuracy score claimed.
-- M6: PII masking and secret-safe public operations routes implemented; voice remains blocked.
-
-| Feature | Status | Notes |
+| Feature | Status | Current scope |
 |---|---|---|
-| A1 English/Hindi/Hinglish/Tamil | Partial | Language detection/replies are limited; native scripts present. |
-| A2 Dynamic language switching | Partial | Detects per message, no persistent preference UI. |
-| A3 Multi-intent understanding | Partial | Basic intent extraction. |
-| A5 Minimum-interaction resolution | Partial | Clarification-focused MVP. |
-| A6 Conversation memory | Working | Persistent SQLite conversation state. |
-| A7 Intelligent clarification | Working | Missing date/slot/address prompts. |
-| A9 Native Hindi/Tamil replies | Partial | Native Hindi present; Tamil replies limited. |
-| A10 Automated reminder | Not Implemented | No durable scheduler. |
-| A11 Outbound voice fallback | Blocked | No authorized voice integration. |
-| A12 Brand-specific tone/actions/languages | Not Implemented |
-| F9 Adaptive contact strategy | Not Implemented |
-| A4 Adaptive recovery strategy | Not Implemented |
-| B1 Explainable RTO risk | Not Implemented |
-| B2 Priority scoring | Not Implemented |
-| B4 Recommendation engine | Not Implemented |
-| B5 Cost-aware planning | Not Implemented |
-| B6 Strategy comparison | Not Implemented |
-| C1 Conversation-to-Action Compiler | Partial | Basic intent-to-action mapping. |
-| F1 Dependency graph | Not Implemented |
-| F2 Intent evolution | Partial | Conversation data persists but plan invalidation is incomplete. |
-| C2 Multi-action execution | Partial | Individual action methods. |
-| C3 Consent verification | Partial | Confirmation gate for reattempt. |
-| C4 Deterministic policy | Partial | Date/slot/refusal/STOP rules. |
-| C5 Idempotent write-back | Partial | Idempotency headers/ledger, persistence breadth incomplete. |
-| C6 Self-healing TMS | Partial | 429/500 retry client. |
-| C7 Reconciliation | Partial | Client methods present, not authoritative verification in all flows. |
-| C8 Partial failure recovery | Not Implemented |
-| C9 Pincode validation | Not Implemented |
-| C10 Pincode serviceability | Partial | TMS method present, no agent gate. |
-| F12 Safety ledger | Partial | SQLite action ledger implemented. |
-| C11 Human takeover | Not Implemented |
-| D1 Operations dashboard | Partial | Live-data empty states UI. |
-| D2 Shipment timeline | Not Implemented |
-| D3 Priority queue | Not Implemented |
-| D9 AI decision audit | Not Implemented |
-| F3 Evidence-linked decisions | Not Implemented |
-| F5 Human intervention copilot | Not Implemented |
-| B7 Root cause analysis | Not Implemented |
-| B8 Preventive recommendations | Not Implemented |
-| D5 Cost per rescued shipment | Not Implemented |
-| D6 Regional failure analysis | Not Implemented |
-| D8 Resolution analytics | Not Implemented |
-| D10 Operational recommendations | Not Implemented |
-| E1 PII masking | Partial | External data handling design incomplete. |
-| E2 STOP opt-out | Partial | TMS opt-out flow, tests incomplete. |
-| E3 Guardrails | Partial | Restricted requests and explicit confirm gates. |
-| E6 AI testing interface | Partial | Frontend lab shell. |
-| E7 300-conversation harness | Not Implemented |
-| E8 Baseline comparison | Not Implemented |
+| A1 English/Hindi/Hinglish/Tamil | Partial | Four languages supported; limited coverage of free-form conversations. |
+| A2 Dynamic language switching | Implemented | Automatic detection; explicit persistent language preference. |
+| A3 Multi-intent understanding | Partial | Explicit combined requests; ambiguous and negative combinations require clarification. |
+| A5 Minimum-interaction resolution | Partial | Context-aware clarification; interaction optimization not measured. |
+| A6 Conversation memory | Implemented | Persistent conversation state. |
+| A7 Intelligent clarification | Implemented | Date/slot and address missing-field prompts. |
+| A9 Native Hindi/Tamil replies | Partial | Native Hindi and Tamil replies; not every response translated. |
+| A10 Automated reminder | Partial | Persistent one-reminder sweep then escalation; chat inbox only, external scheduler required during sleep. |
+| A11 Outbound voice fallback | Partial | Authorized Twilio test call adapter and status; no customer auto-dial or live test. |
+| A12 Brand-specific tone/actions/languages | Partial | Brand initial language, English tone, reminder interval, action permissions. |
+| F9 Adaptive contact strategy | Partial | Reason-adaptive suggestions, no calibrated channel optimization. |
+| A4 Adaptive recovery strategy | Implemented | Reason-driven recovery recommendations. |
+| B1 Explainable RTO risk | Partial | Explainable heuristic risk, not calibrated machine learning. |
+| B2 Priority scoring | Implemented | Evidence-scored priority queue. |
+| B4 Recommendation engine | Implemented | Reason and brand policy recommendations. |
+| B5 Cost-aware planning | Implemented | Configurable scenario costs, not measured savings. |
+| B6 Strategy comparison | Implemented | Chat, human and RTO scenario comparison. |
+| C1 Conversation-to-Action Compiler | Partial | Explicit action compiler plus traditional single-action workflows. |
+| F1 Dependency graph | Implemented | Ordered dependency plan for supported explicit combined requests. |
+| F2 Intent evolution | Partial | New request invalidates pending plan; not a complete natural language state machine. |
+| C2 Multi-action execution | Partial | Confirmed payment/address/reschedule plan with verified predecessors; limited compound intent coverage. |
+| C3 Consent verification | Implemented | Confirmation for combined changes and high-impact actions; explicit schedule requests. |
+| C4 Deterministic policy | Implemented | Local deterministic policy gates. |
+| C5 Idempotent write-back | Implemented | Persistent stable idempotency keys; mocked verification, live benchmark available. |
+| C6 Self-healing TMS | Partial | Rate limit, backoff and retry; external outages remain possible. |
+| C7 Reconciliation | Partial | Read-back during write and retry; not exhaustive reconciliation. |
+| C8 Partial failure recovery | Implemented | Partial plan resumes unfinished steps; duplicate prevention tested locally. |
+| C9 Pincode validation | Implemented | Six-digit format checks and TMS validity. |
+| C10 Pincode serviceability | Implemented | TMS serviceability gate before address write; live credentials required. |
+| F12 Safety ledger | Implemented | Tenant-scoped action ledger and state. |
+| C11 Human takeover | Implemented | Persistent human takeover and resume. |
+| D1 Operations dashboard | Implemented | Operations dashboard and paginated TMS queue. |
+| D2 Shipment timeline | Implemented | Shipment timeline. |
+| D3 Priority queue | Implemented | Priority queue. |
+| D9 AI decision audit | Implemented | Decision audit. |
+| F3 Evidence-linked decisions | Implemented | Risk evidence and plan factors. |
+| F5 Human intervention copilot | Implemented | Operator script and strategy recommendations. |
+| B7 Root cause analysis | Partial | Aggregated reason associations; not causal inference. |
+| B8 Preventive recommendations | Implemented | Preventive recommendations derived from exception reasons. |
+| D5 Cost per rescued shipment | Partial | Delivered TMS state and operator-entered cost; not causal rescue attribution. |
+| D6 Regional failure analysis | Implemented | Regional reason distributions where source data has region. |
+| D8 Resolution analytics | Partial | Resolution counts, duration median and funnel; no full cohort outcome measurement. |
+| D10 Operational recommendations | Implemented | Operational recommendations. |
+| E1 PII masking | Partial | AI receives allowlisted tokens only; operational data still requires secure hosting. |
+| E2 STOP opt-out | Implemented | Persisted local STOP, TMS optout attempt, blocks automated and operator chat. |
+| E3 Guardrails | Implemented | Refund/discount refusal, consent, scope and validation. |
+| E6 AI testing interface | Implemented | Quality Lab offline results and user-triggered live probes. |
+| E7 300-conversation harness | Partial | 300 development examples offline; live held-out benchmark remains unavailable. |
+| E8 Baseline comparison | Partial | Majority-class baseline and supplied pilot business targets; measured business baseline comparison pending. |
+
+## Live verification
+The local build used mock providers for tests. The private development dataset evaluates classification only (300/300); same-dataset majority reference is 97/300. AI Quality Lab supports live read-only provider probes and an explicitly confirmed single synthetic write. Actual Twilio calls require authorized credentials/test destination. External chat delivery and automatic customer voice fallback are not implemented; no business recovery rate is fabricated. Hosting and database uptime must be verified separately.

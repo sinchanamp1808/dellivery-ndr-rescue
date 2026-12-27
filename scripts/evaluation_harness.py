@@ -4,7 +4,7 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.agent import classify_outcome, parse_address
+from backend.agent import classify_outcome, extract_explicit_address
 
 
 ACTION_EXPECTED = {
@@ -28,18 +28,24 @@ def run(zip_path: str):
     address_lines = address_landmarks = address_pincodes = 0
     address_rows = 0
     failures = []
+    languages = {}
+    categories = {}
     for row in rows:
         text = " ".join(row.get("customer_turns", []))
         gold_action = row.get("gold", {}).get("action")
         predicted = classify_outcome(text)
-        if predicted == ACTION_EXPECTED.get(gold_action):
+        correct = predicted == ACTION_EXPECTED.get(gold_action)
+        for group, label in ((languages,row.get("language","unknown")),(categories,gold_action)):
+            count=group.setdefault(label,{"total":0,"correct":0})
+            count["total"]+=1;count["correct"]+=int(correct)
+        if correct:
             action_correct += 1
         else:
             failures.append({"conversation_id": row.get("conversation_id"),
                              "gold": gold_action, "predicted": predicted})
         if gold_action == "address_update":
             address_rows += 1
-            parsed = parse_address(text)
+            parsed = extract_explicit_address(text)
             gold = row["gold"]
             if (parsed.get("address_line") and gold.get("line1") and
                 (gold["line1"].lower() in parsed["address_line"].lower() or
@@ -49,7 +55,10 @@ def run(zip_path: str):
                 address_landmarks += 1
             if parsed.get("pincode") == gold.get("pincode"):
                 address_pincodes += 1
+    majority=max(categories,key=lambda k:categories[k]["total"]) if categories else None
+    baseline_correct=categories[majority]["total"] if majority else 0
     return {
+        "baseline":{"method":"Most frequent gold action (descriptive same-dataset reference, not deployment baseline)","action":majority,"correct":baseline_correct,"accuracy":round(baseline_correct/len(rows),4) if rows else None},
         "mode": "offline_deterministic",
         "conversations": len(rows),
         "action_correct": action_correct,
@@ -62,6 +71,9 @@ def run(zip_path: str):
         "live_tms": "not run",
         "failure_count": len(failures),
         "failures": failures[:20],
+        "languages": languages,
+        "categories": categories,
+        "method": "Supplied development dataset; concatenated customer turns; deterministic classification only; not held-out, live conversation, or TMS write-back accuracy.",
     }
 
 

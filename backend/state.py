@@ -39,8 +39,26 @@ class PostgresStateStore:
                 CREATE TABLE IF NOT EXISTS takeover (
                   tenant_key TEXT, awb TEXT, active INTEGER, note TEXT,
                   PRIMARY KEY(tenant_key,awb));
+                CREATE TABLE IF NOT EXISTS ops_settings (tenant_key TEXT, setting_key TEXT, value TEXT, PRIMARY KEY(tenant_key,setting_key));
                 CREATE INDEX IF NOT EXISTS idx_action_ledger_key ON action_ledger(idempotency_key);
                 """)
+
+    def get_setting(self, tenant, name):
+        with self.connect() as con:
+            row=con.execute("SELECT value FROM ops_settings WHERE tenant_key=%s AND setting_key=%s",(tenant,name)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def set_setting(self, tenant, name, value):
+        with self.connect() as con:
+            con.execute("INSERT INTO ops_settings(tenant_key,setting_key,value) VALUES(%s,%s,%s) ON CONFLICT(tenant_key,setting_key) DO UPDATE SET value=EXCLUDED.value",(tenant,name,json.dumps(value)))
+
+    def list_settings(self, tenant, prefix):
+        with self.connect() as con:
+            return {r[0]:json.loads(r[1]) for r in con.execute("SELECT setting_key,value FROM ops_settings WHERE tenant_key=%s AND setting_key LIKE %s",(tenant,prefix+"%")).fetchall()}
+
+    def list_actions(self, tenant, awb):
+        with self.connect() as con:
+            return [{"action":r[0],"state":r[1]} for r in con.execute("SELECT action,state FROM action_ledger WHERE tenant_key=%s AND awb=%s",(tenant,awb)).fetchall()]
 
     @staticmethod
     def _fernet():
@@ -214,7 +232,8 @@ class StateStore:
               id TEXT PRIMARY KEY, tenant_key TEXT, awb TEXT, action TEXT,
               idempotency_key TEXT, state TEXT, payload TEXT, result TEXT
             );
-            CREATE INDEX IF NOT EXISTS idx_action_ledger_key ON action_ledger(idempotency_key);
+            CREATE TABLE IF NOT EXISTS ops_settings (tenant_key TEXT, setting_key TEXT, value TEXT, PRIMARY KEY(tenant_key,setting_key));
+                CREATE INDEX IF NOT EXISTS idx_action_ledger_key ON action_ledger(idempotency_key);
             CREATE TABLE IF NOT EXISTS reminders (
               id TEXT PRIMARY KEY, tenant_key TEXT, awb TEXT, conversation_id TEXT,
               due_at TEXT, state TEXT, attempts INTEGER DEFAULT 0
@@ -231,6 +250,23 @@ class StateStore:
             cols = {r["name"] for r in con.execute("PRAGMA table_info(conversations)").fetchall()}
             if "credential" not in cols:
                 con.execute("ALTER TABLE conversations ADD COLUMN credential TEXT")
+
+    def get_setting(self, tenant, name):
+        with self._connect() as con:
+            row=con.execute("SELECT value FROM ops_settings WHERE tenant_key=? AND setting_key=?",(tenant,name)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def set_setting(self, tenant, name, value):
+        with self._connect() as con:
+            con.execute("INSERT INTO ops_settings(tenant_key,setting_key,value) VALUES(?,?,?) ON CONFLICT(tenant_key,setting_key) DO UPDATE SET value=excluded.value",(tenant,name,json.dumps(value)))
+
+    def list_settings(self, tenant, prefix):
+        with self._connect() as con:
+            return {r[0]:json.loads(r[1]) for r in con.execute("SELECT setting_key,value FROM ops_settings WHERE tenant_key=? AND setting_key LIKE ?",(tenant,prefix+"%")).fetchall()}
+
+    def list_actions(self, tenant, awb):
+        with self._connect() as con:
+            return [{"action":r[0],"state":r[1]} for r in con.execute("SELECT action,state FROM action_ledger WHERE tenant_key=? AND awb=?",(tenant,awb)).fetchall()]
 
     @staticmethod
     def _fernet():
@@ -386,8 +422,8 @@ class StateStore:
     def send_reminder(self, reminder_id: str):
         with self._connect() as con:
             con.execute(
-                "UPDATE reminders SET state='reminder_sent',attempts=1,due_at=datetime('now','+30 minutes') WHERE id=? AND state='pending'",
-                (reminder_id,),
+                "UPDATE reminders SET state='reminder_sent',attempts=1,due_at=? WHERE id=? AND state='pending'",
+                ((datetime.utcnow() + timedelta(minutes=30)).isoformat(), reminder_id),
             )
 
     def due_escalations(self, now: str):

@@ -23,15 +23,17 @@ class TMSClient:
         return headers
 
     async def _rate_limit(self):
-        async with self._locks[self.api_key]:
-            now = time.monotonic()
-            window = self._windows[self.api_key]
-            while window and now - window[0] >= 60:
-                window.popleft()
-            if len(window) >= 30:
-                await asyncio.sleep(60 - (now - window[0]) + 0.05)
-                return await self._rate_limit()
-            window.append(time.monotonic())
+        while True:
+            async with self._locks[self.api_key]:
+                now = time.monotonic()
+                window = self._windows[self.api_key]
+                while window and now - window[0] >= 60:
+                    window.popleft()
+                if len(window) < 30:
+                    window.append(now)
+                    return
+                delay = max(0.05, 60 - (now - window[0]) + 0.05)
+            await asyncio.sleep(delay)
 
     async def request(self, method: str, path: str, json=None, idem: str | None = None,
                       params=None, reconcile=None):
@@ -52,7 +54,11 @@ class TMSClient:
                 continue
             if response.status_code == 429:
                 retry = response.headers.get("Retry-After")
-                await asyncio.sleep(float(retry or (2 ** attempt)))
+                try:
+                    delay = float(retry or (2 ** attempt))
+                except ValueError:
+                    delay = 2 ** attempt
+                await asyncio.sleep(max(0, delay))
                 continue
             if 500 <= response.status_code < 600:
                 if attempt == 3:
@@ -62,6 +68,12 @@ class TMSClient:
             response.raise_for_status()
             return response.json()
         raise RuntimeError("TMS temporarily unavailable")
+
+    async def ndr_page(self, page=1, per_page=50, status="open"):
+        return await self.request("GET", "/v1/ndr", params={"status":status,"page":page,"per_page":per_page})
+
+    async def create_ndr(self, reason_code, language, customer_name="Demo customer"):
+        return await self.request("POST", "/v1/sandbox/ndr", {"reason_code":reason_code,"language":language,"customer_name":customer_name})
 
     async def ndr_pages(self, status: str = "open", per_page: int = 50):
         page = 1
