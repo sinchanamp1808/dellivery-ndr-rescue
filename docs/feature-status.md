@@ -15,6 +15,7 @@ Status key: Working = implemented and tested locally; Partial = implemented but 
 - Gemini PII handling: customer phone, email and 6-digit pincodes are masked before external prompts.
 - Frontend: production UI restyled as a responsive enterprise control centre; operator key control is masked.
 - PostgreSQL: Neon-compatible store exists; local test environment may fall back to SQLite when Neon/DNS is unavailable.
+- Offline 300-conversation pipeline harness: 300/300 action matches in repeated runs; measured as deterministic fallback only, not live Gemini or TMS.
 
 ## M1–M6 implementation snapshot
 

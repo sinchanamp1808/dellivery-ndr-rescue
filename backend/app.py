@@ -39,6 +39,8 @@ app = FastAPI(title="RESCUE IQ", version="0.1")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 conversation_keys = {}
 gemini = GeminiProvider()
+ndr_cache = {"rows": [], "total": 0, "synced_at": None}
+from datetime import timezone
 
 
 async def _reminder_worker():
@@ -92,6 +94,38 @@ async def live_ndr(page: int = 1, per_page: int = 50, _operator=Depends(require_
         return response.json()
     except Exception as exc:
         raise HTTPException(502, f"TMS lookup failed: {type(exc).__name__}") from exc
+
+
+@app.post("/api/ndr/sync")
+async def sync_ndr(_operator=Depends(require_operator)):
+    key = os.getenv("TMS_API_KEY")
+    if not key:
+        raise HTTPException(503, "TMS_API_KEY is not configured")
+    try:
+        synced = await TMSClient(key).ndr_pages(status="open", per_page=50)
+        ndr_cache["rows"] = synced["data"]
+        ndr_cache["total"] = synced["total"]
+        ndr_cache["synced_at"] = datetime.now(timezone.utc).isoformat()
+        return {"total": synced["total"], "fetched": len(synced["data"]), "synced_at": ndr_cache["synced_at"]}
+    except Exception as exc:
+        raise HTTPException(502, f"TMS sync failed: {type(exc).__name__}") from exc
+
+
+@app.get("/api/ndr/view")
+async def ndr_view(page: int = 1, per_page: int = 50, search: str = "",
+                   brand: str = "", reason: str = "", status: str = "",
+                   _operator=Depends(require_operator)):
+    rows = ndr_cache["rows"]
+    def matches(row):
+        hay = json.dumps(row, ensure_ascii=False).lower()
+        return ((not search or search.lower() in hay)
+                and (not brand or brand.lower() in str(row.get("brand", "")).lower())
+                and (not reason or reason.lower() in str(row.get("reason_code", "")).lower())
+                and (not status or status.lower() in str(row.get("status", "open")).lower()))
+    filtered = [row for row in rows if matches(row)]
+    start = (max(page, 1)-1)*per_page
+    return {"data": filtered[start:start+per_page], "page": page, "per_page": per_page,
+            "total": len(filtered), "open_total": ndr_cache["total"], "synced_at": ndr_cache["synced_at"]}
 
 
 def _default_tenant():

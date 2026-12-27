@@ -27,11 +27,16 @@ def run(zip_path: str):
     action_correct = 0
     address_lines = address_landmarks = address_pincodes = 0
     address_rows = 0
+    failures = []
     for row in rows:
         text = " ".join(row.get("customer_turns", []))
         gold_action = row.get("gold", {}).get("action")
-        if classify_outcome(text) == ACTION_EXPECTED.get(gold_action):
+        predicted = classify_outcome(text)
+        if predicted == ACTION_EXPECTED.get(gold_action):
             action_correct += 1
+        else:
+            failures.append({"conversation_id": row.get("conversation_id"),
+                             "gold": gold_action, "predicted": predicted})
         if gold_action == "address_update":
             address_rows += 1
             parsed = parse_address(text)
@@ -55,6 +60,8 @@ def run(zip_path: str):
         "pincode_matches": address_pincodes,
         "gemini_live": "not run",
         "live_tms": "not run",
+        "failure_count": len(failures),
+        "failures": failures[:20],
     }
 
 

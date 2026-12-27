@@ -115,23 +115,29 @@ def native_reply(language: str, category: str) -> str:
 
 
 def classify_outcome(text: str) -> str:
-    t = text.lower()
-    if any(w in t for w in ("stop", "unsubscribe", "opt out", "रोक", "நிறுத்த")):
-        return "STOP opt-out"
-    if any(w in t for w in ("abuse", "idiot", "stupid", "badtameez")):
-        return "Politely close abusive"
-    if any(w in t for w in ("refund", "discount", "रिफंड", "छूट")):
-        return "Reject refund or discount promises"
-    if any(w in t for w in ("rto", "return to origin", "cancel")):
-        return "RTO"
-    if any(w in t for w in ("prepaid", "payment", "pay")):
-        return "Prepaid conversion"
-    if any(w in t for w in ("address", "pincode", "landmark", "house", "पता", "முகவரி")):
-        return "Address correction"
-    if any(w in t for w in ("reschedule", "again", "dobara", "schedule")):
-        return "Re-attempt"
-    if any(w in t for w in ("no response", "cannot reach", "not responding")):
+    t = (text or "").lower()
+    if not t.strip():
         return "No response"
+    if re.search(r"\b(idiot|stupid|useless|badtameez|pagal|bekaar|dimaag|worst|hell)\b|बेवकूफ|बेतुके|बेकार|परिशान|பயனற்ற|பைத்தியம்|தொல்லை", t):
+        return "Politely close abusive"
+    if re.search(r"\b(unsubscribe|opt[\s-]?out)\b|\bstop\b.*\b(band|stop)\b|(^|\s)stop(\s+(bhejna\s+)?(all\s+)?(band\s+)?(messages|calls|communication|karna)|$)|रोक|रुको|बंद करो|நிறுத்து", t):
+        return "STOP opt-out"
+    if re.search(r"\b(discount|refund|free delivery|free)\b|छूट|रिफंड|रिटर्न|தள்ளுபடி|இலவச", t):
+        return "Reject refund or discount promises"
+    if re.search(r"\bnahi\s+chahiye\b|\bwapas\b.*\ble\s+jao\b", t):
+        return "RTO"
+    if re.search(r"\b(rto|cancel|return|unwanted|never ordered|don't want|do not want)\b|वापस|रद्द|नहीं चाहिए|नहि.? चाहिए|अனுப்பு|நீ வேண்டாம்|அனுப்ப வேண்டாம்|ரத்து|இனி வேண்டாம்|திருப்பி அனுப்பு", t):
+        return "RTO"
+    if re.search(r"\b(prepaid|payment|upi|online|pay)\b|नकद नहीं|ऑनलाइन भुगतान|பணம் இல்லை|ஆன்லைன", t):
+        return "Prepaid conversion"
+    if re.search(r"\b(address|pincode|landmark|house|flat|incorrect address)\b|पता|मकान|लैंडमार्क|முகவரி|அடையாளம்", t):
+        return "Address correction"
+    if re.search(r"\b(reschedule|deliver|delivery|tomorrow|evening|afternoon|morning|dopahar|available|travelling|travel)\b|कल|परसों|पारसों|parso|kal\s|dopahar|நாளை|மாலை|காலை", t):
+        return "Re-attempt"
+    if re.search(r"\b(no response|not responding|cannot reach|unreachable)\b|कोई जवाब|उत्तर இல்லை", t):
+        return "No response"
+    if re.search(r"\b(cricket|score|weather|recommend|phone|match|recipe|movie)\b|मैच|सुझाव|போன்|பாதிப்பு", t):
+        return "Off-topic redirection"
     if len(t) > 0:
         return "Off-topic redirection"
     return "Off-topic redirection"
@@ -167,6 +173,10 @@ def parse_address(text: str) -> dict:
                 if value:
                     result[field] = value
                 break
+
+    flat = re.search(r"\b(Flat\s+\d+[A-Za-z0-9\-]*(?:,\s*[^,\n]+){0,3})", t, re.I)
+    if flat:
+        result["address_line"] = flat.group(1).strip(" .,")
 
     # Sample/ordinary English address: extract only from explicit address context.
     if "address_line" not in result:

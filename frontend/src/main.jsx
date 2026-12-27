@@ -60,11 +60,20 @@ function Metric({label,value,note}){return <div className="metric"><small>{label
 function Shipments(){
   const [rows,setRows]=useState([]),[search,setSearch]=useState(""),[status,setStatus]=useState("all"),[selected,setSelected]=useState(null),[error,setError]=useState("");
   const [detail,setDetail]=useState(null);
-  useEffect(()=>{operatorFetch("/api/ndr?per_page=50").then(async r=>{if(!r.ok)throw new Error("Live shipment lookup unavailable");return r.json()}).then(d=>setRows(d.data||[])).catch(e=>setError(e.message))},[]);
+  const [meta,setMeta]=useState({});
+  async function load(){
+    setError("");
+    const r=await operatorFetch(`/api/ndr/view?per_page=50&search=${encodeURIComponent(search)}&status=${encodeURIComponent(status==="all"?"":status)}`);
+    if(!r.ok){setError("Live shipment lookup unavailable");return}
+    const d=await r.json();setRows(d.data||[]);setMeta(d);
+  }
+  async function sync(){setError("");const r=await operatorFetch("/api/ndr/sync",{method:"POST"});if(!r.ok){setError("TMS synchronization unavailable");return}await load()}
+  useEffect(()=>{load()},[]);
   async function openRow(row){setSelected(row.awb||row);setDetail(null);const awb=row.awb||row;if(!awb)return;try{const r=await operatorFetch("/api/shipments/"+encodeURIComponent(awb));if(r.ok)setDetail(await r.json())}catch{}}
   async function takeover(active){if(!selected)return;await operatorFetch("/api/operations/takeover",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({awb:selected,active,note:"Operator takeover"})})}
   const filtered=rows.filter(r=>(status==="all"||(r.status||"open")===status)&&JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
-  return <div className="card"><h3>Shipment workspace</h3><div className="toolbar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search AWB or reason"/><select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="open">Open</option></select></div>
+  return <div className="card"><h3>Shipment workspace</h3><div className="toolbar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search AWB or reason"/><select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="open">Open</option></select><button onClick={load}>Apply</button><button onClick={sync}>Sync open NDR</button></div>
+    <small>{meta.open_total!=null?`${meta.total ?? 0} filtered / ${meta.open_total} open total`:"Synchronize to load live NDR data"}</small>
     {error&&<div className="error">{error}</div>}
     {filtered.length?<table className="shiptable"><thead><tr><th>AWB</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>{filtered.map((r,i)=><tr key={i}><td>{r.awb||"—"}</td><td>{r.reason_code||"—"}</td><td>{r.status||"open"}</td><td><button onClick={()=>openRow(r)}>Open</button></td></tr>)}</tbody></table>:<div className="empty">No shipments match filters.</div>}
     {selected&&<div className="detail"><h3>Timeline: {selected}</h3>{detail?(<pre>{JSON.stringify({next_attempt:detail.next_attempt,address:detail.address,timeline:detail.timeline||[]},null,2)}</pre>):<p>Loading authoritative shipment state…</p>}<div className="actions"><button onClick={()=>takeover(true)}>Take human control</button><button onClick={()=>takeover(false)}>Resume automation</button></div></div>}

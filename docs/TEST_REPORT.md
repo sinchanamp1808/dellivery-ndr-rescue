@@ -6,6 +6,7 @@ Executed locally:
 - Frontend production build: succeeded.
 - Complete suite: 15 passed.
 - Final stateful suite: 17 passed.
+- Pipeline harness reruns: 300/300 deterministic action matches in repeated runs (100.0%; offline, no Gemini/live-TMS claim).
 - State regression: reschedule clarification followed by date/slot response returned a confirmed action rather than off-topic redirection.
 - Relative date/slot checks: tomorrow/today/weekday and Hinglish/English slot expressions covered.
 - Offline 300-conversation harness: 127/300 deterministic action matches (0.4233); 55/55 pincode matches; address-line and landmark field matches are partial. No Gemini/live-TMS/accuracy claim.
