@@ -1,6 +1,7 @@
 import json
 import os
 import asyncio
+import re
 
 import httpx
 
@@ -13,6 +14,9 @@ class GeminiProvider:
     async def understand(self, text: str) -> dict:
         if not self.api_key:
             return {"source": "offline", "intents": []}
+        masked = re.sub(r"\b\d{10,12}\b", "[PHONE]", text)
+        masked = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[EMAIL]", masked)
+        masked = re.sub(r"\b\d{6}\b", "[PIN]", masked)
         # The configured 2.0 alias is known unavailable; prefer the verified REST alias
         # and do not probe deprecated model names.
         models = ["gemini-flash-latest"]
@@ -20,7 +24,7 @@ class GeminiProvider:
             "Extract delivery recovery intent as JSON only. "
             "Allowed keys: language, intents, date, slot, address_line, landmark, city, pincode, confirmed, stop. "
             "Intents can include reschedule,address,payment,stop,refuse,abuse,clarify. "
-            f"Customer text: {text}"
+            f"Customer text: {masked}"
         )
         last_error = None
         async with httpx.AsyncClient(timeout=45) as client:

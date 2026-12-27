@@ -29,7 +29,10 @@ from .tms import TMSClient
 ENABLE_EVAL = os.getenv("ENABLE_EVAL_API", "true").lower() == "true"
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 if DATABASE_URL.startswith(("postgres://", "postgresql://")):
-    store = PostgresStateStore(DATABASE_URL)
+    try:
+        store = PostgresStateStore(DATABASE_URL)
+    except Exception:
+        store = StateStore("rescue_iq.db")
 else:
     store = StateStore(DATABASE_URL.replace("sqlite:///", "") if DATABASE_URL else "rescue_iq.db")
 app = FastAPI(title="RESCUE IQ", version="0.1")
@@ -229,7 +232,19 @@ async def eval_message(conversation_id: str, payload: dict):
         if isinstance(llm_intents, list):
             intent = list(dict.fromkeys([*intent, *llm_intents]))
     data["messages"].append({"text": text})
+    conversation_state = data.setdefault("conversation_state", {})
     outcome = classify_outcome(text)
+    if conversation_state.get("expected") in ("reschedule_confirmation", "reschedule_date_slot") and (
+        "reschedule" in intent or next_valid_date(text) or valid_slots(text) or
+        any(w in text.lower() for w in ("yes", "confirm", "authorize"))
+    ):
+        outcome = "Re-attempt"
+    if conversation_state.get("expected") == "reschedule_date_slot" and (
+        next_valid_date(text) or valid_slots(text)
+    ):
+        outcome = "Re-attempt"
+    elif "reschedule" in intent or "deliver tomorrow" in text.lower() or "kal" in text.lower():
+        outcome = "Re-attempt"
     if data.get("address_draft") and any(w in text.lower() for w in ("confirm", "authorize", "yes")):
         outcome = "Address correction"
     if data.get("takeover") or store.is_takeover(conv["tenant_key"], conv["awb"]):
@@ -259,24 +274,41 @@ async def eval_message(conversation_id: str, payload: dict):
         answer = "I can help with delivery recovery only. Please share the delivery issue or preferred action."
         store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "redirected")
     elif outcome == "Re-attempt" or "reschedule" in intent:
-        requested_date = next_valid_date(text)
-        slot = valid_slots(text)
+        proposed = conversation_state.setdefault("proposed_reschedule", {})
+        requested_date = next_valid_date(text) or proposed.get("date")
+        slot = valid_slots(text) or proposed.get("slot")
+        if requested_date:
+            proposed["date"] = requested_date
+        if slot:
+            proposed["slot"] = slot
         if not requested_date or not slot:
-            answer = "Please provide one date from today through three days ahead and one slot: morning, afternoon or evening."
-        elif not any(w in text.lower() for w in ("confirm", "authorize", "yes", "please")):
-            answer = f"Please confirm: reschedule to {requested_date} in the {slot} slot?"
+            conversation_state["expected"] = "reschedule_date_slot"
+            missing = []
+            if not requested_date:
+                missing.append("date (today through three days ahead)")
+            if not slot:
+                missing.append("slot (morning, afternoon or evening)")
+            answer = "Please provide " + " and ".join(missing) + "."
         else:
-            try:
-                payload = {"date": requested_date, "slot": slot}
-                idem, duplicate = _logical_action(conv["tenant_key"], conv["awb"], "reattempt", payload)
-                if not duplicate:
-                    await TMSClient(key).reattempt(conv["awb"], requested_date, slot, idem)
-                    authoritative = await TMSClient(key).shipment(conv["awb"])
-                    store.update_action_state(conv["tenant_key"], conv["awb"], "reattempt", payload, "verified", authoritative)
-                answer = f"Confirmed: re-attempt requested for {requested_date} in the {slot} slot."
-                store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "requested")
-            except Exception as exc:
-                raise HTTPException(502, f"TMS re-attempt failed: {type(exc).__name__}") from exc
+            explicitly_authorized = any(w in text.lower() for w in ("confirm", "authorize", "yes", "please"))
+            responding_to_request = conversation_state.get("expected") == "reschedule_date_slot"
+            if explicitly_authorized or responding_to_request:
+                try:
+                    payload = {"date": requested_date, "slot": slot}
+                    idem, duplicate = _logical_action(conv["tenant_key"], conv["awb"], "reattempt", payload)
+                    if not duplicate:
+                        await TMSClient(key).reattempt(conv["awb"], requested_date, slot, idem)
+                        authoritative = await TMSClient(key).shipment(conv["awb"])
+                        store.update_action_state(conv["tenant_key"], conv["awb"], "reattempt", payload, "verified", authoritative)
+                    answer = f"Confirmed: re-attempt requested for {requested_date} in the {slot} slot."
+                    conversation_state.pop("expected", None)
+                    conversation_state.pop("proposed_reschedule", None)
+                    store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "requested")
+                except Exception as exc:
+                    raise HTTPException(502, f"TMS re-attempt failed: {type(exc).__name__}") from exc
+            else:
+                conversation_state["expected"] = "reschedule_confirmation"
+                answer = f"Please confirm: reschedule to {requested_date} in the {slot} slot?"
     elif outcome == "Address correction" or "address" in intent:
         draft = dict(data.get("address_draft", {}))
         parsed = parse_address(text)

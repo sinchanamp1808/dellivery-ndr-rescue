@@ -1,5 +1,6 @@
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 
 LANG_NAMES = ("en", "hi", "hinglish", "ta")
@@ -33,21 +34,43 @@ def intents(text: str) -> list[str]:
 
 def valid_slots(text: str) -> str | None:
     t = text.lower()
+    if any(w in t for w in ("shaam", "शाम", "evening", "மாலை")):
+        return "evening"
     for slot in ("morning", "afternoon", "evening"):
         if slot in t:
             return slot
+    if any(w in t for w in ("subah", "सुबह", "காலை")):
+        return "morning"
     return None
 
 
 def next_valid_date(text: str) -> str | None:
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    t = text.lower()
     m = re.search(r"(\d{4}-\d{2}-\d{2})", text)
     if m:
         d = date.fromisoformat(m.group(1))
-        if d < date.today() or d > date.today() + timedelta(days=3):
+        if d < today or d > today + timedelta(days=3):
             return None
         if d.weekday() == 6:
             return None
         return d.isoformat()
+    if re.search(r"\btomorrow\b|कल|நாளை", t):
+        d = today + timedelta(days=1)
+        return d.isoformat() if d.weekday() != 6 else None
+    if re.search(r"\btoday\b|आज|இன்று", t):
+        d = today
+        return d.isoformat() if d.weekday() != 6 else None
+    for i, name in enumerate(("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")):
+        if name in t:
+            d = today
+            while d.weekday() != i:
+                d += timedelta(days=1)
+            if d == today:
+                d += timedelta(days=7)
+            if d > today + timedelta(days=3) or d.weekday() == 6:
+                return None
+            return d.isoformat()
     return None
 
 

@@ -150,6 +150,44 @@ def test_address_parser_never_invents_fields():
     assert english["city"] == "Bengaluru"
 
 
+def test_relative_dates_and_slots():
+    from backend.agent import next_valid_date, valid_slots
+    assert next_valid_date("deliver tomorrow") is not None
+    assert valid_slots("Kal shaam ko aana") == "evening"
+    assert valid_slots("subah") == "morning"
+
+
+def test_reschedule_follow_up_remembers_context(monkeypatch):
+    import backend.app as app_module
+
+    async def shipment(self, awb):
+        return {"awb": awb}
+
+    async def ndr(self, awb):
+        return {"awb": awb}
+
+    async def reattempt(self, awb, date, slot, idem):
+        return {"awb": awb, "date": date, "slot": slot}
+
+    async def understand(self, text):
+        return {"source": "fallback", "intents": []}
+
+    monkeypatch.setattr(app_module.TMSClient, "shipment", shipment)
+    monkeypatch.setattr(app_module.TMSClient, "ndr", ndr)
+    monkeypatch.setattr(app_module.TMSClient, "reattempt", reattempt)
+    monkeypatch.setattr(app_module.gemini, "understand", understand.__get__(app_module.gemini))
+    response = client.post("/api/eval/conversations",
+                           json={"awb": "AWB-STATE", "tms_api_key": "test-key"})
+    cid = response.json()["conversation_id"]
+    first = client.post(f"/api/eval/conversations/{cid}/messages",
+                        json={"text": "Please reschedule my delivery"})
+    assert "Please provide" in first.json()["messages"][0]["text"]
+    follow_up = client.post(f"/api/eval/conversations/{cid}/messages",
+                            json={"text": "2026-12-28 afternoon"})
+    assert "off-topic" not in follow_up.json()["messages"][0]["text"].lower()
+    assert "Confirmed" in follow_up.json()["messages"][0]["text"]
+
+
 def test_multilingual_address_samples():
     from backend.agent import parse_address
     cases = [

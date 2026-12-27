@@ -8,6 +8,14 @@ Status key: Working = implemented and tested locally; Partial = implemented but 
 - Gemini key: configured locally. `gemini-2.0-flash` is unavailable (404). `gemini-flash-latest` has produced a successful REST response during one check, but later/ provider checks returned HTTP 503; live LLM understanding is therefore not reported as continuously verified.
 - Voice: Blocked; no authorized outbound integration configured/succeeded.
 
+## Final-state audit additions
+
+- Stateful reschedule follow-ups: implemented and regression-tested for date/slot responses following an agent clarification.
+- Relative dates: implemented for tomorrow/today and weekday expressions using Asia/Kolkata.
+- Gemini PII handling: customer phone, email and 6-digit pincodes are masked before external prompts.
+- Frontend: production UI restyled as a responsive enterprise control centre; operator key control is masked.
+- PostgreSQL: Neon-compatible store exists; local test environment may fall back to SQLite when Neon/DNS is unavailable.
+
 ## M1–M6 implementation snapshot
 
 - M1: discovery document is concise and within the two-page limit; TMS live and synthetic checks are recorded.
