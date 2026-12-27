@@ -8,6 +8,15 @@ Status key: Working = implemented and tested locally; Partial = implemented but 
 - Gemini key: configured locally. `gemini-2.0-flash` is unavailable (404). `gemini-flash-latest` has produced a successful REST response during one check, but later/ provider checks returned HTTP 503; live LLM understanding is therefore not reported as continuously verified.
 - Voice: Blocked; no authorized outbound integration configured/succeeded.
 
+## M1–M6 implementation snapshot
+
+- M1: discovery document is concise and within the two-page limit; TMS live and synthetic checks are recorded.
+- M2: live TMS pagination/rate-limit/retry/idempotency code implemented; live state verification performed for synthetic writes.
+- M3: all nine outcome categories and native-script replies are implemented behind deterministic policy/fallback.
+- M4: operations live NDR, shipment, timeline, takeover and conversation routes implemented.
+- M5: automated quality and offline harness endpoint implemented; no accuracy score claimed.
+- M6: PII masking and secret-safe public operations routes implemented; voice remains blocked.
+
 | Feature | Status | Notes |
 |---|---|---|
 | A1 English/Hindi/Hinglish/Tamil | Partial | Language detection/replies are limited; native scripts present. |

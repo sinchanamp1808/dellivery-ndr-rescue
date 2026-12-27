@@ -13,7 +13,9 @@ class GeminiProvider:
     async def understand(self, text: str) -> dict:
         if not self.api_key:
             return {"source": "offline", "intents": []}
-        models = [self.model, "gemini-flash-latest"]
+        # The configured 2.0 alias is known unavailable; prefer the verified REST alias
+        # and do not probe deprecated model names.
+        models = ["gemini-flash-latest"]
         prompt = (
             "Extract delivery recovery intent as JSON only. "
             "Allowed keys: language, intents, date, slot, address_line, landmark, city, pincode, confirmed, stop. "

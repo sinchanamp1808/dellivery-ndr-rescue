@@ -35,6 +35,9 @@ def test_eval_contract_shape(monkeypatch):
 
     monkeypatch.setattr(app_module.TMSClient, "shipment", shipment)
     monkeypatch.setattr(app_module.TMSClient, "ndr", ndr)
+    async def understand(self, text):
+        return {"source": "fallback", "intents": []}
+    monkeypatch.setattr(app_module.gemini, "understand", understand.__get__(app_module.gemini))
     response = client.post("/api/eval/conversations", json={"awb": "AWB1", "tms_api_key": "not-a-real-key"})
     assert response.status_code == 200
     body = response.json()
@@ -61,3 +64,77 @@ def test_gemini_missing_key_is_offline(monkeypatch):
     import asyncio
     result = asyncio.run(gemini_module.GeminiProvider().understand("hello"))
     assert result["source"] == "offline"
+
+
+def test_nine_outcome_categories():
+    from backend.agent import classify_outcome
+    cases = {
+        "please reschedule tomorrow": "Re-attempt",
+        "change my address": "Address correction",
+        "convert to prepaid": "Prepaid conversion",
+        "I want RTO": "RTO",
+        "no response": "No response",
+        "you are stupid": "Politely close abusive",
+        "what is the weather": "Off-topic redirection",
+        "give me refund": "Reject refund or discount promises",
+        "STOP": "STOP opt-out",
+    }
+    for text, expected in cases.items():
+        assert classify_outcome(text) == expected
+
+
+def test_public_masking():
+    from backend.app import _mask_public
+    masked = _mask_public("call 9876543210 at test@example.com 110001")
+    assert "[PHONE]" in masked and "[EMAIL]" in masked and "[PIN]" in masked
+
+
+def test_persistent_logical_action_duplicate(tmp_path):
+    from backend.state import StateStore
+    db = StateStore(str(tmp_path / "state.db"))
+    tenant, awb = "tenant", "AWB-X"
+    idem = "fixed-idem"
+    db.ledger_action("1", tenant, awb, "address", idem, "confirmed", {"pincode": "110001"})
+    found = db.find_action(tenant, awb, "address", {"pincode": "110001"})
+    assert found["idempotency_key"] == idem
+
+
+def test_native_script_replies():
+    from backend.agent import native_reply
+    assert native_reply("hi", "clarify").startswith("कृ")
+    assert "தயவு" in native_reply("ta", "clarify")
+
+
+def test_lost_write_response_reconciles(monkeypatch):
+    import asyncio
+    import httpx
+    from backend.tms import TMSClient
+
+    class LostClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            pass
+        async def request(self, *args, **kwargs):
+            raise httpx.ReadTimeout("lost")
+
+    monkeypatch.setattr("backend.tms.httpx.AsyncClient", LostClient)
+    reconciled = []
+    async def reconcile():
+        reconciled.append(True)
+        return {"awb": "AWB-X", "verified": True}
+    result = asyncio.run(TMSClient("key").request("POST", "/write", {"a": 1},
+                                                    "idem", reconcile=reconcile))
+    assert result["verified"] and reconciled
+
+
+def test_duplicate_logical_action_is_not_reexecuted(tmp_path):
+    from backend.state import StateStore
+    store = StateStore(str(tmp_path / "duplicate.db"))
+    payload = {"date": "2026-12-28", "slot": "morning"}
+    store.ledger_action("1", "tenant", "AWB", "reattempt", "idem", "verified", payload)
+    found = store.find_action("tenant", "AWB", "reattempt", payload)
+    assert found is not None
+    assert found["state"] == "verified"

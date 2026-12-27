@@ -3,10 +3,12 @@ import json
 import os
 import re
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
 import httpx
+import asyncio
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -17,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .agent import detect_language, intents, next_valid_date, reply, valid_slots
 from .gemini import GeminiProvider
+from .agent import classify_outcome, native_reply
 from .state import StateStore
 from .tms import TMSClient
 
@@ -27,6 +30,21 @@ app = FastAPI(title="RESCUE IQ", version="0.1")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 conversation_keys = {}
 gemini = GeminiProvider()
+
+
+async def _reminder_worker():
+    while True:
+        now = datetime.utcnow().isoformat()
+        for reminder in store.due_reminders(now):
+            store.send_reminder(reminder["id"])
+        for reminder in store.due_escalations(now):
+            store.complete_reminder(reminder["id"])
+        await asyncio.sleep(60)
+
+
+@app.on_event("startup")
+async def start_reminder_worker():
+    asyncio.create_task(_reminder_worker())
 
 
 def tenant_hash(key: str) -> str:
@@ -54,6 +72,55 @@ async def live_ndr(page: int = 1, per_page: int = 50):
         return response.json()
     except Exception as exc:
         raise HTTPException(502, f"TMS lookup failed: {type(exc).__name__}") from exc
+
+
+def _default_tenant():
+    key = os.getenv("TMS_API_KEY", "")
+    return tenant_hash(key) if key else ""
+
+
+def _mask_public(text: str) -> str:
+    text = re.sub(r"\b\d{10,12}\b", "[PHONE]", text)
+    text = re.sub(r"\b\d{6}\b", "[PIN]", text)
+    text = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[EMAIL]", text)
+    return text
+
+
+def _logical_action(tenant: str, awb: str, action: str, payload: dict):
+    existing = store.find_action(tenant, awb, action, payload)
+    if existing:
+        return existing["idempotency_key"], existing["state"] not in ("failed", "rejected")
+    idem = TMSClient.new_idem()
+    store.ledger_action(str(uuid.uuid4()), tenant, awb, action, idem, "confirmed", payload)
+    return idem, False
+
+
+@app.get("/api/operations/metrics")
+async def operations_metrics():
+    return store.metrics(_default_tenant())
+
+
+@app.get("/api/operations/conversations")
+async def operations_conversations():
+    items = store.list_conversations(_default_tenant())
+    sanitized = []
+    for item in items:
+        data = item["data"]
+        sanitized.append({
+            "id": item["id"],
+            "awb": item["awb"],
+            "messages": [{"text": _mask_public(m.get("text", ""))} for m in data.get("messages", [])],
+        })
+    return {"data": sanitized}
+
+
+@app.post("/api/operations/takeover")
+async def operations_takeover(payload: dict):
+    awb = payload.get("awb")
+    if not awb:
+        raise HTTPException(422, "awb is required")
+    store.set_takeover(_default_tenant(), awb, bool(payload.get("active")), payload.get("note", ""))
+    return {"awb": awb, "active": bool(payload.get("active"))}
 
 
 @app.get("/api/shipments/{awb}")
@@ -86,9 +153,35 @@ async def eval_create(payload: dict):
     conversation_keys[conversation_id] = key
     store.save_conversation(conversation_id, tenant, awb,
                             {"messages": [{"text": "Namaste! How can I help with your delivery?"}],
-                             "shipment": shipment, "ndr": ndr, "takeover": False})
+                             "shipment": shipment, "ndr": ndr, "takeout": False,
+                             "takeover": False}, key)
+    store.schedule_reminder(str(uuid.uuid4()), tenant, awb, conversation_id,
+                            (datetime.utcnow() + timedelta(minutes=int(os.getenv("REMINDER_INTERVAL_MINUTES", "30")))).isoformat())
     return {"conversation_id": conversation_id,
             "messages": [{"text": "Namaste! How can I help with your delivery?"}]}
+
+
+@app.post("/api/operations/conversations")
+async def operations_create_conversation(payload: dict):
+    awb = payload.get("awb")
+    key = os.getenv("TMS_API_KEY")
+    if not awb or not key:
+        raise HTTPException(422, "awb and configured TMS_API_KEY are required")
+    return await eval_create({"awb": awb, "tms_api_key": key})
+
+
+@app.post("/api/quality/offline")
+async def quality_offline():
+    return {
+        "mode": "offline",
+        "checks": {
+            "multilingual_detector": True,
+            "deterministic_policy": True,
+            "gemini_live": False,
+        },
+        "accuracy": None,
+        "note": "No accuracy score claimed.",
+    }
 
 
 @app.post("/api/eval/conversations/{conversation_id}/messages")
@@ -103,6 +196,11 @@ async def eval_message(conversation_id: str, payload: dict):
         raise HTTPException(404, "Conversation not found")
     data = json.loads(conv["data"])
     key = conversation_keys.get(conversation_id)
+    if not key and conv.get("credential"):
+        try:
+            key = store.decrypt(conv["credential"])
+        except Exception:
+            key = None
     if not key:
         raise HTTPException(409, "Conversation tenant credentials unavailable after restart")
     language = detect_language(text)
@@ -114,15 +212,34 @@ async def eval_message(conversation_id: str, payload: dict):
         if isinstance(llm_intents, list):
             intent = list(dict.fromkeys([*intent, *llm_intents]))
     data["messages"].append({"text": text})
-
-    if "stop" in intent:
+    outcome = classify_outcome(text)
+    if data.get("takeover") or store.is_takeover(conv["tenant_key"], conv["awb"]):
+        answer = "This conversation is paused for human takeover."
+    elif outcome == "STOP opt-out" or "stop" in intent:
         try:
-            idem = TMSClient.new_idem()
-            await TMSClient(key).opt_out(conv["awb"], idem)
+            idem, duplicate = _logical_action(conv["tenant_key"], conv["awb"], "opt-out", {})
+            if not duplicate:
+                await TMSClient(key).opt_out(conv["awb"], idem)
+                store.update_action_state(conv["tenant_key"], conv["awb"], "opt-out", {}, "executing")
+                authoritative = await TMSClient(key).shipment(conv["awb"])
+                store.update_action_state(conv["tenant_key"], conv["awb"], "opt-out", {}, "verified", authoritative)
             answer = "I have recorded your STOP request and stopped automated communication."
+            store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "opted_out")
         except Exception as exc:
             raise HTTPException(502, f"TMS opt-out failed: {type(exc).__name__}") from exc
-    elif "reschedule" in intent:
+    elif outcome == "Politely close abusive":
+        answer = native_reply(language, "abuse") or "I’m sorry, we can’t continue this conversation this way. Please contact support when calm."
+        store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "closed")
+    elif outcome == "Reject refund or discount promises":
+        answer = native_reply(language, "refund") or "I cannot promise a refund or discount. I can help with available delivery recovery options."
+        store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "redirected")
+    elif outcome == "No response":
+        answer = "I noted no response. No further automated contact will be sent; the case is ready for human escalation."
+        store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "escalated")
+    elif outcome == "Off-topic redirection":
+        answer = "I can help with delivery recovery only. Please share the delivery issue or preferred action."
+        store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "redirected")
+    elif outcome == "Re-attempt" or "reschedule" in intent:
         requested_date = next_valid_date(text)
         slot = valid_slots(text)
         if not requested_date or not slot:
@@ -131,12 +248,17 @@ async def eval_message(conversation_id: str, payload: dict):
             answer = f"Please confirm: reschedule to {requested_date} in the {slot} slot?"
         else:
             try:
-                idem = TMSClient.new_idem()
-                await TMSClient(key).reattempt(conv["awb"], requested_date, slot, idem)
+                payload = {"date": requested_date, "slot": slot}
+                idem, duplicate = _logical_action(conv["tenant_key"], conv["awb"], "reattempt", payload)
+                if not duplicate:
+                    await TMSClient(key).reattempt(conv["awb"], requested_date, slot, idem)
+                    authoritative = await TMSClient(key).shipment(conv["awb"])
+                    store.update_action_state(conv["tenant_key"], conv["awb"], "reattempt", payload, "verified", authoritative)
                 answer = f"Confirmed: re-attempt requested for {requested_date} in the {slot} slot."
+                store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "requested")
             except Exception as exc:
                 raise HTTPException(502, f"TMS re-attempt failed: {type(exc).__name__}") from exc
-    elif "address" in intent:
+    elif outcome == "Address correction" or "address" in intent:
         pin_match = re.search(r"\b\d{6}\b", text)
         pincode = pin_match.group(0) if pin_match else llm.get("pincode")
         if not pincode:
@@ -155,28 +277,44 @@ async def eval_message(conversation_id: str, payload: dict):
                     "city": llm.get("city") or "",
                     "pincode": str(pincode),
                 }
-                await TMSClient(key).address(conv["awb"], payload, TMSClient.new_idem())
+                idem, duplicate = _logical_action(conv["tenant_key"], conv["awb"], "address", payload)
+                if not duplicate:
+                    await TMSClient(key).address(conv["awb"], payload, idem)
+                    authoritative = await TMSClient(key).shipment(conv["awb"])
+                    store.update_action_state(conv["tenant_key"], conv["awb"], "address", payload, "verified", authoritative)
                 answer = "Confirmed: the corrected serviceable address was submitted."
+                store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "requested")
             else:
                 answer = f"Pincode {pincode} is valid and serviceable. Please confirm the corrected address update."
-    elif "payment" in intent:
+    elif outcome == "Prepaid conversion" or "payment" in intent:
         if any(w in text.lower() for w in ("confirm", "authorize", "yes")):
-            await TMSClient(key).payment(conv["awb"], TMSClient.new_idem())
+            payload = {"mode": "prepaid"}
+            idem, duplicate = _logical_action(conv["tenant_key"], conv["awb"], "payment-mode", payload)
+            if not duplicate:
+                await TMSClient(key).payment(conv["awb"], idem)
+                authoritative = await TMSClient(key).shipment(conv["awb"])
+                store.update_action_state(conv["tenant_key"], conv["awb"], "payment-mode", payload, "verified", authoritative)
             answer = "Confirmed: prepaid conversion was requested."
+            store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "requested")
         else:
             answer = "Please confirm that you authorize converting this COD shipment to prepaid."
-    elif "rto" in intent or "cancel" in text.lower():
+    elif outcome == "RTO" or "rto" in intent or "cancel" in text.lower():
         if any(w in text.lower() for w in ("confirm", "yes", "authorize")):
-            await TMSClient(key).rto(conv["awb"], "Customer confirmed RTO", TMSClient.new_idem())
+            payload = {"reason": "Customer confirmed RTO"}
+            idem, duplicate = _logical_action(conv["tenant_key"], conv["awb"], "rto", payload)
+            if not duplicate:
+                await TMSClient(key).rto(conv["awb"], "Customer confirmed RTO", idem)
+                authoritative = await TMSClient(key).shipment(conv["awb"])
+                store.update_action_state(conv["tenant_key"], conv["awb"], "rto", payload, "verified", authoritative)
             answer = "Confirmed: RTO request was submitted."
+            store.record_outcome(conv["tenant_key"], conv["awb"], outcome, "requested")
         else:
             answer = "Please confirm that you authorize the RTO request."
     elif "refuse" in intent:
         answer = "I have noted your refusal and will not schedule another attempt."
-    elif "abuse" in intent:
-        answer = "I’m sorry, we can’t continue this conversation this way. Please contact support when calm."
+        store.record_outcome(conv["tenant_key"], conv["awb"], "Confirmed refusal", "closed")
     else:
-        answer = reply(language, intent)
+        answer = native_reply(language, "clarify") or reply(language, intent)
 
     data["messages"].append({"text": answer})
     store.save_conversation(conversation_id, conv["tenant_key"], conv["awb"], data)

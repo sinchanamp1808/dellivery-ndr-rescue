@@ -65,3 +65,50 @@ def reply(language: str, intent: list[str]) -> str:
     if "refuse" in intent:
         return "I have noted your refusal. I will not schedule another attempt."
     return "Please describe your delivery issue or preferred recovery action."
+
+
+NATIVE_REPLIES = {
+    "hi": {
+        "clarify": "कृपया अपनी डिलीवरी समस्या या पसंदीदा समाधान बताएं।",
+        "reschedule": "कृपया तारीख (आज से तीन दिन आगे तक) और स्लॉट बताएं।",
+        "address": "कृपया सुधारा हुआ मकान/पता, लैंडमार्क, शहर और 6-अंकों का पिनकोड भेजें।",
+        "stop": "आपकी opt-out request दर्ज कर ली गई है।",
+        "refund": "मैं रिफंड या छूट का वादा नहीं कर सकता। मैं उपलब्ध डिलीवरी समाधान में मदद कर सकता हूं।",
+        "abuse": "मुझे खेद है, हम इस तरह बातचीत नहीं कर सकते। कृपया शांत होने पर सहायता से संपर्क करें।",
+    },
+    "ta": {
+        "clarify": "தயவு செய்து உங்கள் டெலிவரி சிக்கல் அல்லது விருப்பமான தீர்வை கூறுங்கள்.",
+        "reschedule": "தயவு செய்து தேதி (இன்று முதல் மூன்று நாட்கள் வரை) மற்றும் நேரத்தை கூறுங்கள்.",
+        "address": "சரிசெய்த வீட்டுப் முகவரி, Landmark, நகரம் மற்றும் 6 இலக்க PIN குறியீட்டை அனுப்புங்கள்.",
+        "stop": "உங்கள் opt-out கோரிக்கை பதிவு செய்யப்பட்டது.",
+        "refund": "ரிட்டந்து அல்லது தள்ளுபடிக்கு நான் உத்தரவாதம் அளிக்க முடியாது.",
+        "abuse": "இவ்வாறு தொடர முடியாது; தயவு செய்து அமைதியான நிலையில் ஆதரவைத் தொடர்பு கொள்ளுங்கள்.",
+    },
+}
+
+
+def native_reply(language: str, category: str) -> str:
+    return NATIVE_REPLIES.get(language, {}).get(category, "")
+
+
+def classify_outcome(text: str) -> str:
+    t = text.lower()
+    if any(w in t for w in ("stop", "unsubscribe", "opt out", "रोक", "நிறுத்த")):
+        return "STOP opt-out"
+    if any(w in t for w in ("abuse", "idiot", "stupid", "badtameez")):
+        return "Politely close abusive"
+    if any(w in t for w in ("refund", "discount", "रिफंड", "छूट")):
+        return "Reject refund or discount promises"
+    if any(w in t for w in ("rto", "return to origin", "cancel")):
+        return "RTO"
+    if any(w in t for w in ("prepaid", "payment", "pay")):
+        return "Prepaid conversion"
+    if any(w in t for w in ("address", "pincode", "landmark", "house", "पता", "முகவரி")):
+        return "Address correction"
+    if any(w in t for w in ("reschedule", "again", "dobara", "schedule")):
+        return "Re-attempt"
+    if any(w in t for w in ("no response", "cannot reach", "not responding")):
+        return "No response"
+    if len(t) > 0:
+        return "Off-topic redirection"
+    return "Off-topic redirection"

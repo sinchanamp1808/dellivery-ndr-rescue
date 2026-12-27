@@ -1,57 +1,69 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import "./styles.css";
 
-const nav = ["Operations", "Shipments", "Customer Chat", "Analytics", "AI Quality Lab"];
-const chart = [{name:"Mon",value:18},{name:"Tue",value:24},{name:"Wed",value:21},{name:"Thu",value:31},{name:"Fri",value:28},{name:"Sat",value:36},{name:"Sun",value:22}];
+const sections = ["Operations", "Shipments", "Customer Chat", "Analytics", "AI Quality Lab"];
 
 function App(){
   const [section,setSection]=useState("Operations");
-  const [chat,setChat]=useState([]);
-  const [message,setMessage]=useState("");
-  const send=()=>{ if(!message.trim())return; setChat(c=>[...c,{from:"customer",text:message},{from:"agent",text:"Agent preview: connect an evaluation conversation to process this message."}]); setMessage(""); };
   return <div className="shell">
-    <aside><div className="brand"><b>RESCUE</b><span>IQ</span></div><small>DELIVERY RECOVERY</small>
-      <nav>{nav.map(n=><button className={section===n?"active":""} onClick={()=>setSection(n)} key={n}>{n}</button>)}</nav>
-      <div className="tenant">Sandbox tenant<br/><b>RESCUE IQ</b></div>
+    <aside><div className="brand">RESCUE <b>IQ</b></div><small>DELIVERY RECOVERY</small>
+      <nav>{sections.map(s=> <button key={s} className={section===s?"active":""} onClick={()=>setSection(s)}>{s}</button>)}</nav>
     </aside>
-    <main>
-      <header><div><small>CONTROL CENTRE</small><h1>{section}</h1></div><span className="status">● System operational</span></header>
+    <main><header><div><small>CONTROL CENTRE</small><h1>{section}</h1></div><span className="status">● Connected</span></header>
       {section==="Operations" && <Operations/>}
       {section==="Shipments" && <Shipments/>}
-      {section==="Customer Chat" && <Chat chat={chat} message={message} setMessage={setMessage} send={send}/>}
-      {section==="Analytics" && <Analytics chart={chart}/>}
+      {section==="Customer Chat" && <CustomerChat/>}
+      {section==="Analytics" && <Analytics/>}
       {section==="AI Quality Lab" && <Lab/>}
     </main>
   </div>
 }
 
 function Operations(){
-  const [ndr,setNdr]=useState(null);
-  const [error,setError]=useState("");
-  useEffect(()=>{fetch("/api/ndr").then(async r=>{if(!r.ok)throw new Error("Live NDR unavailable");return r.json()}).then(setNdr).catch(e=>setError(e.message))},[]);
-  const count=ndr?.data?.length ?? ndr?.total;
+  const [ndr,setNdr]=useState(null), [metrics,setMetrics]=useState(null), [error,setError]=useState("");
+  useEffect(()=>{
+    Promise.all([fetch("/api/ndr?per_page=50"),fetch("/api/operations/metrics")])
+      .then(async ([n,m])=>{if(!n.ok||!m.ok)throw new Error("Live operations data unavailable");setNdr(await n.json());setMetrics(await m.json())})
+      .catch(e=>setError(e.message))
+  },[]);
+  const count=ndr?.data?.length ?? ndr?.total ?? "—";
+  const outcomes=metrics?.outcomes||[];
   return <><section className="metrics">
-    <Metric label="Open NDR" value={count ?? "—"} note={error || "Live TMS status"}/>
-    <Metric label="Scheduled" value="—" note="No synthetic success claim"/>
-    <Metric label="Resolved" value="—" note="Awaiting measured outcomes"/>
-    <Metric label="Opted out" value="—" note="Live TMS state"/>
-  </section>
-  <section className="grid"><div className="card"><h3>Recovery pipeline</h3><div className="pipeline"><i/><i/><i/><i/><i/></div><p>Connect your tenant API key to populate live shipments.</p></div>
-  <div className="card"><h3>Priority interventions</h3><div className="empty">No live shipments loaded</div></div></section></>
+    <Metric label="Open NDR" value={count}/>
+    <Metric label="Conversations" value={metrics?.conversations ?? "—"}/>
+    <Metric label="Recorded outcomes" value={outcomes.reduce((s,r)=>s+r.n,0)}/>
+    <Metric label="Opted out" value={outcomes.filter(r=>r.category==="STOP opt-out").reduce((s,r)=>s+r.n,0)}/>
+  </section>{error&&<div className="error">{error}</div>}<section className="grid">
+    <div className="card"><h3>Live priority queue</h3>{ndr?.data?.length?<ul>{ndr.data.slice(0,8).map((r,i)=><li key={i}><b>{r.awb||"Unknown AWB"}</b><span>{r.reason_code||"NDR"}</span></li>)}</ul>:<div className="empty">No open NDR rows returned.</div>}</div>
+    <div className="card"><h3>Genuine measured outcomes</h3>{outcomes.length?outcomes.map((r,i)=><div className="outcome" key={i}><span>{r.category}</span><b>{r.n}</b></div>):<div className="empty">No measured outcomes recorded.</div>}</div>
+  </section></>
 }
-function Metric({label,value,note}){return <div className="metric"><small>{label}</small><strong>{value}</strong><p>{note}</p></div>}
+
+function Metric({label,value,note}){return <div className="metric"><small>{label}</small><strong>{value}</strong>{note&&<p>{note}</p>}</div>}
+
 function Shipments(){
-  const [rows,setRows]=useState([]), [search,setSearch]=useState("");
-  const [error,setError]=useState("");
-  useEffect(()=>{fetch("/api/ndr?per_page=50").then(async r=>{if(!r.ok)throw new Error("Live shipment lookup unavailable");return r.json()}).then(d=>setRows(d.data || [])).catch(e=>setError(e.message))},[]);
-  const filtered=rows.filter(r=>JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
-  return <div className="card"><h3>Shipment workspace</h3><div className="toolbar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search AWB or customer"/><select><option>All statuses</option></select></div>
-  {error?<div className="empty">{error}</div>:filtered.length?<table className="shiptable"><thead><tr><th>AWB</th><th>Reason</th><th>Status</th></tr></thead><tbody>{filtered.map((r,i)=><tr key={i}><td>{r.awb}</td><td>{r.reason_code || "—"}</td><td>{r.status || "open"}</td></tr>)}</tbody></table>:<div className="empty">No live shipments match this view.</div>}</div>
+  const [rows,setRows]=useState([]),[search,setSearch]=useState(""),[status,setStatus]=useState("all"),[selected,setSelected]=useState(null),[error,setError]=useState("");
+  const [detail,setDetail]=useState(null);
+  useEffect(()=>{fetch("/api/ndr?per_page=50").then(async r=>{if(!r.ok)throw new Error("Live shipment lookup unavailable");return r.json()}).then(d=>setRows(d.data||[])).catch(e=>setError(e.message))},[]);
+  async function openRow(row){setSelected(row.awb||row);setDetail(null);const awb=row.awb||row;if(!awb)return;try{const r=await fetch("/api/shipments/"+encodeURIComponent(awb));if(r.ok)setDetail(await r.json())}catch{}}
+  async function takeover(active){if(!selected)return;await fetch("/api/operations/takeover",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({awb:selected,active,note:"Operator takeover"})})}
+  const filtered=rows.filter(r=>(status==="all"||(r.status||"open")===status)&&JSON.stringify(r).toLowerCase().includes(search.toLowerCase()));
+  return <div className="card"><h3>Shipment workspace</h3><div className="toolbar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search AWB or reason"/><select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="open">Open</option></select></div>
+    {error&&<div className="error">{error}</div>}
+    {filtered.length?<table className="shiptable"><thead><tr><th>AWB</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody>{filtered.map((r,i)=><tr key={i}><td>{r.awb||"—"}</td><td>{r.reason_code||"—"}</td><td>{r.status||"open"}</td><td><button onClick={()=>openRow(r)}>Open</button></td></tr>)}</tbody></table>:<div className="empty">No shipments match filters.</div>}
+    {selected&&<div className="detail"><h3>Timeline: {selected}</h3>{detail?(<pre>{JSON.stringify({next_attempt:detail.next_attempt,address:detail.address,timeline:detail.timeline||[]},null,2)}</pre>):<p>Loading authoritative shipment state…</p>}<div className="actions"><button onClick={()=>takeover(true)}>Take human control</button><button onClick={()=>takeover(false)}>Resume automation</button></div></div>}
+  </div>
 }
-function Chat({chat,message,setMessage,send}){return <div className="chat card"><div className="chathead"><b>Customer conversation</b><span>Preview only</span></div><div className="messages">{chat.length?chat.map((m,i)=><div className={"bubble "+m.from} key={i}>{m.text}</div>):<div className="empty">Start a conversation preview</div>}</div><div className="composer"><input value={message} onChange={e=>setMessage(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Type a message"/><button onClick={send}>Send</button></div></div>}
-function Analytics({chart}){return <div className="grid"><div className="card"><h3>Observed contact volume</h3><p>Sample chart structure only; no reported savings or success rates.</p><ResponsiveContainer width="100%" height={240}><BarChart data={chart}><XAxis dataKey="name"/><YAxis/><Tooltip/><Bar dataKey="value" fill="#20b8a6"/></BarChart></ResponsiveContainer></div><div className="card"><h3>Cost & outcomes</h3><div className="empty">Measured tenant outcomes required</div></div></div>}
-function Lab(){return <div className="card"><h3>AI Quality Lab</h3><p>Evaluation harness and baseline tooling are available through backend tests; no performance improvement is claimed.</p><button className="primary">Run local harness</button></div>}
+
+function CustomerChat(){
+  const [awb,setAwb]=useState(""),[cid,setCid]=useState(""),[messages,setMessages]=useState([]),[text,setText]=useState(""),[error,setError]=useState("");
+  async function create(){setError("");const r=await fetch("/api/operations/conversations",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({awb})});const d=await r.json();if(!r.ok){setError(d.detail||"Conversation could not start");return}setCid(d.conversation_id);setMessages(d.messages||[])}
+  async function send(){if(!cid||!text)return;const r=await fetch(`/api/eval/conversations/${cid}/messages`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text})});const d=await r.json();if(r.ok){setMessages(m=>[...m,{text},{text:d.messages[0]?.text}]);setText("")}else setError(d.detail||"Message failed")}
+  return <div className="chat card"><div className="toolbar"><input value={awb} onChange={e=>setAwb(e.target.value)} placeholder="Synthetic AWB"/><button onClick={create}>Start live conversation</button></div>{error&&<div className="error">{error}</div>}<div className="messages">{messages.map((m,i)=><div className={"bubble "+(i%2?"agent":"customer")} key={i}>{m.text}</div>)}</div><div className="composer"><input value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Message"/><button onClick={send}>Send</button></div></div>
+}
+
+function Analytics(){return <div className="card"><h3>Measured operations analytics</h3><div className="empty">No externally validated savings or success rates are reported. Live outcome counts are shown on Operations.</div></div>}
+function Lab(){const [out,setOut]=useState("");async function run(){const r=await fetch("/api/quality/offline",{method:"POST"});setOut(r.ok?JSON.stringify(await r.json(),null,2):"Offline harness unavailable")}return <div className="card"><h3>AI Quality Lab</h3><p>Offline deterministic checks run locally; no fabricated accuracy score.</p><button onClick={run}>Run offline harness</button>{out&&<pre>{out}</pre>}</div>}
 
 createRoot(document.getElementById("root")).render(<App />);
